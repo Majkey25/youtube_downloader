@@ -11,7 +11,15 @@ import socket
 import subprocess
 import sys
 from collections import OrderedDict, deque
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import BoundedSemaphore, Lock, Thread
@@ -663,7 +671,7 @@ def guard_media_command(command: object) -> object:
 
 
 @contextmanager
-def public_network_only() -> Iterator[None]:
+def public_network_only() -> Generator[None, None, None]:
     original_getaddrinfo = socket.getaddrinfo
     original_ytdlp_descriptor = YtDlpPopen.__dict__["run"]
     original_ytdlp_run = YtDlpPopen.run
@@ -716,11 +724,12 @@ def public_network_only() -> Iterator[None]:
             destination = ipaddress.ip_address(address[0])
             if not destination.is_global or destination.is_multicast:
                 raise OSError("Private network destinations are blocked.")
-        return addresses
+        # ty and Pyright bundle different getaddrinfo stubs. The list is unchanged.
+        return addresses  # ty: ignore[invalid-explicit-return]
 
     # ponytail: process-wide guard is safe with one outbound slot; use an
     # egress proxy before adding concurrent workers.
-    socket.getaddrinfo = guarded_getaddrinfo
+    socket.getaddrinfo = guarded_getaddrinfo  # ty: ignore[invalid-assignment]
     # setattr preserves the third-party descriptor for exact restoration.
     setattr(YtDlpPopen, "run", classmethod(guarded_ytdlp_run))  # noqa: B010
     setattr(subprocess, "Popen", GuardedLegacyPopen)  # noqa: B010

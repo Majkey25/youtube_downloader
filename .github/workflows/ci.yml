@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: |
           uv venv --python ${{ matrix.python }}
-          uv pip install -r requirements.txt ruff pyright
+          uv pip install -r requirements.txt ruff pyright ty==1.0.0
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
             sudo apt-get -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update
@@ -36,6 +36,7 @@ jobs:
         run: |
           uv run --no-project ruff check .
           uv run --no-project pyright
+          uv run --no-project ty check
       - name: Test application and Gunicorn delivery
         run: uv run --no-project python -m unittest -v
 

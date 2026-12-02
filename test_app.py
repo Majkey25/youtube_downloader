@@ -1282,10 +1282,11 @@ class AppTest(unittest.TestCase):
 
     def test_primary_download_creates_only_selected_safe_output(self) -> None:
         metadata = self.media_response()
-        for link, mode, extension, playlist_index in (
+        cases: tuple[tuple[str, target.OutputMode, str, int | None], ...] = (
             (YOUTUBE_URL, "audio", "mp3", None),
             (PLAYLIST_URL, "video", "webm", 2),
-        ):
+        )
+        for link, mode, extension, playlist_index in cases:
             primary = MagicMock()
             primary.__enter__.return_value = primary
             with (
@@ -1316,7 +1317,7 @@ class AppTest(unittest.TestCase):
                 primary.download.side_effect = write_output
                 result = target.download_with_ytdlp(
                     link,
-                    cast(target.OutputMode, mode),
+                    mode,
                     playlist_index,
                     metadata,
                     "a" * 32,
@@ -1788,7 +1789,11 @@ class AppTest(unittest.TestCase):
 
     def test_legacy_download_helper_outputs_one_file_and_cleans_failure(self) -> None:
         metadata = self.media_response(engine="youtube-dl fallback")
-        for mode, extension in (("audio", "mp3"), ("video", "mp4")):
+        cases: tuple[tuple[target.OutputMode, str], ...] = (
+            ("audio", "mp3"),
+            ("video", "mp4"),
+        )
+        for mode, extension in cases:
             legacy = MagicMock()
             legacy.__enter__.return_value = legacy
             with (
@@ -1820,7 +1825,7 @@ class AppTest(unittest.TestCase):
                 legacy.download.side_effect = write_output
                 result = target.download_with_legacy(
                     YOUTUBE_URL,
-                    cast(target.OutputMode, mode),
+                    mode,
                     metadata,
                     "d" * 32,
                 )
