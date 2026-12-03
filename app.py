@@ -456,12 +456,18 @@ def _is_direct_legacy_format(info: Mapping[str, object]) -> bool:
 
 
 class LegacyYoutubeDL(BaseLegacyYoutubeDL):
+    audio_job_prefix: str | None = None
+
     def process_info(self, info_dict: dict[str, object]) -> None:
         if not _is_direct_legacy_format(info_dict):
             raise LegacyDownloadError(
                 "The fallback engine accepts only direct format 18."
             )
         super().process_info(info_dict)
+
+    def post_process(self, filename: str, ie_info: dict[str, object]) -> None:
+        validate_audio_duration(self.audio_job_prefix, filename, ie_info)
+        super().post_process(filename, ie_info)
 
 
 class DirectRequestsRH(RequestsRH):
@@ -560,6 +566,17 @@ class GuardedHlsFD(HlsFD):
 
 
 class GuardedYtDlp(BaseYtDlp):
+    audio_job_prefix: str | None = None
+
+    def post_process(
+        self,
+        filename: str,
+        info,
+        files_to_move: Mapping[str, object] | None = None,
+    ):
+        validate_audio_duration(self.audio_job_prefix, filename, info)
+        return super().post_process(filename, info, files_to_move)
+
     def build_request_director(
         self,
         handlers: object,
@@ -865,8 +882,7 @@ def _media_title(info: Mapping[str, object]) -> str:
     return "Untitled media"
 
 
-def _duration(info: Mapping[str, object]) -> int | float | None:
-    value = info.get("duration")
+def _duration(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     if not math.isfinite(value) or value <= 0:
@@ -878,11 +894,7 @@ def _duration(info: Mapping[str, object]) -> int | float | None:
     return value
 
 
-def _validated_media_duration(
-    info: Mapping[str, object],
-    *,
-    require_known: bool,
-) -> int | float | None:
+def _validated_media_duration(info: Mapping[str, object]) -> int | float | None:
     live_status = info.get("live_status")
     if info.get("is_live") is True or live_status in {
         "is_live",
@@ -892,10 +904,7 @@ def _validated_media_duration(
         raise UnsupportedMediaError(
             "Active and upcoming livestreams are not supported."
         )
-    duration = _duration(info)
-    if require_known and duration is None:
-        raise MediaLimitError("Audio conversion requires a known positive duration.")
-    return duration
+    return _duration(info.get("duration"))
 
 
 def _has_codec(value: object) -> bool:
@@ -907,7 +916,7 @@ def media_response(
     link: str,
     engine: str,
 ) -> MediaResponse:
-    duration = _validated_media_duration(info, require_known=False)
+    duration = _validated_media_duration(info)
 
     formats = info.get("formats")
     if isinstance(formats, list):
@@ -1190,10 +1199,6 @@ def make_download_match_filter(mode: OutputMode) -> DownloadMatchFilter:
                 raise UnsupportedMediaError(
                     f"The selected {mode} output is no longer available."
                 )
-            if mode == "audio" and response["duration_seconds"] is None:
-                raise MediaLimitError(
-                    "Audio conversion requires a known positive duration."
-                )
         return None
 
     return validate
@@ -1211,6 +1216,37 @@ def validate_output_file(path: Path) -> None:
         raise EngineError("The media engine created an empty output file.")
     if size > MAX_MEDIA_BYTES:
         raise MediaLimitError("The generated media exceeds the size limit.")
+
+
+def validate_audio_duration(
+    job_prefix: str | None, filename: str, info: Mapping[str, object]
+) -> None:
+    if job_prefix is None or _duration(info.get("duration")) is not None:
+        return
+
+    path = Path(filename)
+    if path.stem != job_prefix:
+        raise EngineError("The media engine did not create a safe input file.")
+    validate_output_file(path)
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise EngineError("The downloaded media could not be read.") from error
+
+    try:
+        duration = float(result.stdout)
+    except ValueError:
+        duration = None
+    if _duration(duration) is None:
+        raise MediaLimitError("The downloaded audio has no measurable duration.")
 
 
 def _finish_job(job_prefix: str, mode: OutputMode) -> DownloadedFile:
@@ -1306,6 +1342,8 @@ def download_with_ytdlp(
             YtDlp(options) as client,
             suppress(MaxDownloadsReached),
         ):
+            if mode == "audio":
+                client.audio_job_prefix = job_prefix
             client.download([link])
         try:
             return _finish_job(job_prefix, mode)
@@ -1364,6 +1402,8 @@ def download_with_legacy(
         ]
     try:
         with public_network_only(), LegacyYoutubeDL(options) as client:
+            if mode == "audio":
+                client.audio_job_prefix = job_prefix
             client.download([link])
         try:
             return _finish_job(job_prefix, mode)
@@ -1690,8 +1730,6 @@ def _execute_job(payload: Mapping[str, object], job_id: str) -> dict[str, object
         raise UnsupportedMediaError(
             f"{mode.capitalize()} is not available for this media."
         )
-    if mode == "audio" and metadata["duration_seconds"] is None:
-        raise MediaLimitError("Audio conversion requires a known positive duration.")
     output, engine = download_media(link, mode, playlist_index, metadata, job_id)
     return {
         "status": "ready",

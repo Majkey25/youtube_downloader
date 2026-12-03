@@ -36,9 +36,10 @@ downloader.
   by the user.
 - Treats an ended stream as a normal VOD. Active, upcoming, and unbounded live
   streams are blocked.
-- Allows video with unknown duration to proceed under the byte, storage, and
-  server-time limits. Audio conversion requires a known positive duration.
-  Media with a known duration over 120 minutes is blocked in every mode.
+- Allows video with unknown duration under the byte, storage, and server-time
+  limits. When the source omits the duration for audio, the server measures
+  the downloaded file locally before converting to MP3. Media with a known
+  duration over 120 minutes is blocked in every mode.
 
 The project pins its direct primary engine requirement to
 `yt-dlp[pin]==2026.10.26` on Python 3.11 or newer. Python 3.10 uses the last
@@ -97,7 +98,7 @@ The configured production profile uses these hard limits:
 | Limit | Production value |
 | --- | ---: |
 | Media with known duration | 120 minutes |
-| Audio conversion | Known positive duration required |
+| Audio conversion | Positive duration required, from source metadata or the downloaded file |
 | One final output file | 216 MiB (226492416 bytes) |
 | Temporary generated-file storage | 648 MiB (679477248 bytes) |
 | One helper process-group memory | 144 MiB (150994944 bytes) |

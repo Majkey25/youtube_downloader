@@ -21,6 +21,9 @@ from flask.testing import FlaskClient
 from werkzeug.http import parse_options_header
 from youtube_dl.downloader import get_suitable_downloader
 from youtube_dl.downloader.http import HttpFD
+from youtube_dl.extractor.youtube import YoutubeIE as LegacyYoutubeIE
+from yt_dlp.extractor.instagram import InstagramIE
+from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 
 import app as target
 import config
@@ -1174,25 +1177,86 @@ class AppTest(unittest.TestCase):
 
         download_media.assert_not_called()
 
-    def test_download_rejects_unknown_duration_audio_before_conversion(self) -> None:
-        metadata = self.media_response()
-        metadata["duration_seconds"] = None
-        with (
-            patch.object(target, "inspect_media", return_value=metadata),
-            patch.object(target, "download_media") as download_media,
-            self.assertRaises(target.MediaLimitError),
-        ):
-            target._execute_job(
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg is required"
+    )
+    def test_download_audio_with_missing_extractor_duration(self) -> None:
+        source = target.DOWNLOAD_PATH / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error",
+                "-f", "lavfi", "-i", "color=size=64x64:duration=2",
+                "-f", "lavfi", "-i", "sine=duration=2",
+                "-c:v", "mpeg4", "-c:a", "aac", str(source),
+            ],
+            check=True,
+        )
+        info = self.media_info(
+            extractor_key="Instagram",
+            duration=None,
+            formats=[
                 {
-                    "operation": "download",
-                    "url": YOUTUBE_URL,
-                    "playlist_index": None,
-                    "mode": "audio",
-                },
-                "2" * 32,
+                    "format_id": "combined",
+                    "ext": "mp4",
+                    "acodec": "aac",
+                    "vcodec": "mp4v",
+                }
+            ],
+        )
+        payload = {
+            "operation": "download",
+            "url": "https://www.instagram.com/reel/Example123_/",
+            "playlist_index": None,
+            "mode": "audio",
+        }
+
+        def copy_media(filename: str, _info: Mapping[str, object]) -> bool:
+            shutil.copyfile(source, filename)
+            return True
+
+        with (
+            patch.object(InstagramIE, "_real_extract", return_value=info),
+            patch.object(target.HttpFD, "real_download", side_effect=copy_media),
+        ):
+            with (
+                patch.object(target, "MAX_DURATION_SECONDS", 1),
+                patch.object(
+                    FFmpegExtractAudioPP,
+                    "run",
+                    side_effect=AssertionError("Conversion started past the limit"),
+                ),
+                self.assertRaisesRegex(target.MediaLimitError, "exceeds"),
+            ):
+                target._execute_job(payload, "1" * 32)
+            self.assertEqual(list(target.DOWNLOAD_PATH.iterdir()), [source])
+            result = target._execute_job(payload, "2" * 32)
+
+        legacy_info = self.media_info(
+            duration=None,
+            formats=[
+                {"format_id": "18", "ext": "mp4", "acodec": "aac", "vcodec": "mp4v"}
+            ],
+        )
+        with (
+            patch.object(LegacyYoutubeIE, "_real_extract", return_value=legacy_info),
+            patch.object(HttpFD, "real_download", side_effect=copy_media),
+        ):
+            target.download_with_legacy(
+                YOUTUBE_URL, "audio", {"title": "Legacy"}, "3" * 32
             )
 
-        download_media.assert_not_called()
+        files = list(target.generated_artifacts())
+        self.assertEqual(len(files), 2)
+        self.assertEqual(result["status"], "ready")
+        for file in files:
+            self.assertEqual(file.suffix, ".mp3")
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-xerror", "-i", str(file),
+                    "-f", "null", "-",
+                ],
+                check=True,
+            )
 
     def test_download_rejects_playlist_without_selected_item(self) -> None:
         playlist = {
@@ -1490,8 +1554,7 @@ class AppTest(unittest.TestCase):
         video_filter = target.make_download_match_filter("video")
         self.assertIsNone(audio_filter(self.media_info()))
         self.assertIsNone(audio_filter(self.media_info(duration=None), incomplete=True))
-        with self.assertRaises(target.MediaLimitError):
-            audio_filter(self.media_info(duration=None))
+        self.assertIsNone(audio_filter(self.media_info(duration=None)))
 
         active = self.media_info(duration=None)
         active.update({"is_live": True, "live_status": "is_live"})
