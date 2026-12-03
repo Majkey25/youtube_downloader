@@ -352,6 +352,7 @@ JOB_POLL_SECONDS = 0.05
 MAX_DELETE_FILES = 1
 VIDEO_STREAM_MAX_BYTES = MAX_MEDIA_BYTES * 60 // 100
 VIDEO_AUDIO_MAX_BYTES = MAX_MEDIA_BYTES * 35 // 100
+VIDEO_MERGE_FORMAT = "mp4/mkv"
 AUDIO_FORMAT = "/".join(
     (
         f"ba[acodec^=mp3][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
@@ -376,22 +377,23 @@ VIDEO_FORMAT = "/".join(
         f"b[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
         f"{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
-        f"{SAFE_PROTOCOL_FILTER}",
         f"bv*[filesize<={VIDEO_STREAM_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}"
         f"+ba[filesize<={VIDEO_AUDIO_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"bv*[filesize_approx<={VIDEO_STREAM_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}"
         f"+ba[filesize_approx<={VIDEO_AUDIO_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}+ba[ext=m4a]{SAFE_PROTOCOL_FILTER}",
         f"b[ext=mp4]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}",
         f"bv*{SAFE_PROTOCOL_FILTER}+ba{SAFE_PROTOCOL_FILTER}",
         f"b{SAFE_PROTOCOL_FILTER}",
+        # A standalone video can omit audio even when a separate track exists.
+        f"bv*[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
+        f"{SAFE_PROTOCOL_FILTER}",
+        f"bv*[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}",
         f"bv*{SAFE_PROTOCOL_FILTER}",
     )
 )
@@ -517,13 +519,13 @@ class GuardedHlsFD(HlsFD):
         manifest = safe_info.get("hls_media_playlist_data")
         if isinstance(manifest, str):
             if len(manifest) > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
             try:
                 manifest_size = len(manifest.encode("utf-8"))
             except UnicodeEncodeError as error:
                 raise YtDlpDownloadError("The HLS manifest is invalid.") from error
             if manifest_size > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
         else:
             manifest_url = safe_info.get("url")
             if not isinstance(manifest_url, str):
@@ -540,7 +542,7 @@ class GuardedHlsFD(HlsFD):
                         pass
                     else:
                         if declared_length > MAX_HLS_MANIFEST_BYTES:
-                            raise YtDlpDownloadError(
+                            raise MediaLimitError(
                                 "The HLS manifest exceeds the size limit."
                             )
                 manifest_url = response.url
@@ -548,7 +550,7 @@ class GuardedHlsFD(HlsFD):
             if not isinstance(manifest_bytes, bytes):
                 raise YtDlpDownloadError("The HLS manifest is invalid.")
             if len(manifest_bytes) > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
             manifest = manifest_bytes.decode("utf-8", "ignore")
             safe_info["url"] = manifest_url
             safe_info["hls_media_playlist_data"] = manifest
@@ -1024,6 +1026,7 @@ def _primary_options() -> dict[str, object]:
         "socket_timeout": SOCKET_TIMEOUT_SECONDS,
         "retries": MAX_RETRIES,
         "fragment_retries": MAX_RETRIES,
+        "skip_unavailable_fragments": False,
         "extractor_retries": MAX_RETRIES,
         "file_access_retries": 1,
         "concurrent_fragment_downloads": 1,
@@ -1335,7 +1338,7 @@ def download_with_ytdlp(
             }
         ]
     else:
-        options["merge_output_format"] = "mp4"
+        options["merge_output_format"] = VIDEO_MERGE_FORMAT
     try:
         with (
             public_network_only(),

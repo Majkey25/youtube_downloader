@@ -1458,7 +1458,9 @@ class AppTest(unittest.TestCase):
                     f"bv*[filesize<={target.MAX_MEDIA_BYTES}]",
                     target.VIDEO_FORMAT,
                 )
-                self.assertEqual(options["merge_output_format"], "mp4")
+                self.assertEqual(
+                    options["merge_output_format"], target.VIDEO_MERGE_FORMAT
+                )
                 self.assertNotIn("postprocessors", options)
             legacy.assert_not_called()
             for path in target.DOWNLOAD_PATH.iterdir():
@@ -1692,7 +1694,7 @@ class AppTest(unittest.TestCase):
             ):
                 downloader = constructor(client, dict(client.params))
                 with self.assertRaisesRegex(
-                    target.YtDlpDownloadError, "exceeds the size limit"
+                    target.MediaLimitError, "exceeds the size limit"
                 ):
                     downloader.real_download("unused", info)
             oversized.read.assert_called_once_with(9)
@@ -1707,7 +1709,7 @@ class AppTest(unittest.TestCase):
         ):
             downloader = constructor(client, dict(client.params))
             with self.assertRaisesRegex(
-                target.YtDlpDownloadError, "exceeds the size limit"
+                target.MediaLimitError, "exceeds the size limit"
             ):
                 downloader.real_download("unused", info)
         declared.read.assert_not_called()
@@ -1733,7 +1735,7 @@ class AppTest(unittest.TestCase):
             )
             downloader = constructor(client, dict(client.params))
             with self.assertRaisesRegex(
-                target.YtDlpDownloadError, "exceeds the size limit"
+                target.MediaLimitError, "exceeds the size limit"
             ):
                 downloader.real_download("unused", info)
 
@@ -1743,7 +1745,7 @@ class AppTest(unittest.TestCase):
             patch.object(target, "MAX_HLS_MANIFEST_BYTES", 8),
         ):
             downloader = constructor(client, dict(client.params))
-            with self.assertRaises(target.YtDlpDownloadError):
+            with self.assertRaises(target.MediaLimitError):
                 downloader.real_download("unused", info)
 
     def test_guarded_hls_never_falls_back_to_ffmpeg_network_download(self) -> None:
@@ -1813,6 +1815,84 @@ class AppTest(unittest.TestCase):
             )
 
         self.assertEqual([item["format_id"] for item in selected], ["safe"])
+
+    def test_video_prefers_available_audio_before_a_silent_mp4(self) -> None:
+        video = {
+            "format_id": "video", "ext": "mp4", "acodec": "none",
+            "vcodec": "h264", "protocol": "https",
+        }
+        audio = {
+            "format_id": "audio", "ext": "webm", "acodec": "opus",
+            "vcodec": "none", "protocol": "https",
+        }
+        aac = {**audio, "ext": "m4a", "acodec": "mp4a.40.2"}
+        with target.YtDlp({
+            "quiet": True, "merge_output_format": target.VIDEO_MERGE_FORMAT,
+        }) as client:
+            select = client.build_format_selector(target.VIDEO_FORMAT)
+            for size_field in ("filesize", "filesize_approx", None):
+                sized_video = (
+                    {**video, size_field: 2 * 1024**2} if size_field else video
+                )
+                sized_audio = {**audio, size_field: 64 * 1024} if size_field else audio
+                for formats, expected in (
+                    ([sized_video, sized_audio], ("video+audio", "mkv")),
+                    ([sized_video, aac], ("video+audio", "mp4")),
+                    ([sized_video], ("video", "mp4")),
+                ):
+                    with self.subTest(sizes=size_field, expected=expected):
+                        matches = list(select({
+                            "formats": formats,
+                            "incomplete_formats": len(formats) == 1,
+                            "has_merged_format": False,
+                        }))
+                        self.assertEqual(
+                            [(item["format_id"], item["ext"]) for item in matches],
+                            [expected],
+                        )
+
+    def test_primary_never_publishes_dash_with_a_missing_segment(self) -> None:
+        info = self.media_info(
+            extractor_key="Instagram",
+            formats=[
+                {
+                    "format_id": "dash",
+                    "ext": "mp4",
+                    "acodec": "none",
+                    "vcodec": "avc1",
+                    "protocol": "http_dash_segments",
+                    "fragments": [
+                        {"url": "https://example.test/first"},
+                        {"url": "https://example.test/second"},
+                    ],
+                }
+            ],
+        )
+
+        def fetch_segment(filename: str, _fragment: Mapping[str, object]) -> bool:
+            Path(filename).write_bytes(b"segment")
+            return True
+
+        def missing_second(filename: str, fragment: Mapping[str, object]) -> bool:
+            if fragment["url"] == "https://example.test/second":
+                return False
+            return fetch_segment(filename, fragment)
+
+        link = "https://www.instagram.com/reel/Example123_/"
+        metadata = self.media_response()
+        with (
+            patch.object(InstagramIE, "_real_extract", return_value=info),
+            patch.object(target.HttpFD, "real_download") as transport,
+        ):
+            transport.side_effect = missing_second
+            with self.assertRaises(target.EngineError):
+                target.download_with_ytdlp(link, "video", None, metadata, "7" * 32)
+            self.assertEqual(list(target.DOWNLOAD_PATH.iterdir()), [])
+
+            transport.side_effect = fetch_segment
+            result = target.download_with_ytdlp(link, "video", None, metadata, "8" * 32)
+        output = target.DOWNLOAD_PATH / result["name"]
+        self.assertEqual(output.read_bytes(), b"segment" * 2)
 
     def test_primary_size_hook_error_automatically_removes_part(self) -> None:
         primary = MagicMock()
