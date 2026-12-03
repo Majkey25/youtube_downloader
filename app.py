@@ -517,13 +517,13 @@ class GuardedHlsFD(HlsFD):
         manifest = safe_info.get("hls_media_playlist_data")
         if isinstance(manifest, str):
             if len(manifest) > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
             try:
                 manifest_size = len(manifest.encode("utf-8"))
             except UnicodeEncodeError as error:
                 raise YtDlpDownloadError("The HLS manifest is invalid.") from error
             if manifest_size > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
         else:
             manifest_url = safe_info.get("url")
             if not isinstance(manifest_url, str):
@@ -540,7 +540,7 @@ class GuardedHlsFD(HlsFD):
                         pass
                     else:
                         if declared_length > MAX_HLS_MANIFEST_BYTES:
-                            raise YtDlpDownloadError(
+                            raise MediaLimitError(
                                 "The HLS manifest exceeds the size limit."
                             )
                 manifest_url = response.url
@@ -548,7 +548,7 @@ class GuardedHlsFD(HlsFD):
             if not isinstance(manifest_bytes, bytes):
                 raise YtDlpDownloadError("The HLS manifest is invalid.")
             if len(manifest_bytes) > MAX_HLS_MANIFEST_BYTES:
-                raise YtDlpDownloadError("The HLS manifest exceeds the size limit.")
+                raise MediaLimitError("The HLS manifest exceeds the size limit.")
             manifest = manifest_bytes.decode("utf-8", "ignore")
             safe_info["url"] = manifest_url
             safe_info["hls_media_playlist_data"] = manifest
@@ -1024,6 +1024,7 @@ def _primary_options() -> dict[str, object]:
         "socket_timeout": SOCKET_TIMEOUT_SECONDS,
         "retries": MAX_RETRIES,
         "fragment_retries": MAX_RETRIES,
+        "skip_unavailable_fragments": False,
         "extractor_retries": MAX_RETRIES,
         "file_access_retries": 1,
         "concurrent_fragment_downloads": 1,

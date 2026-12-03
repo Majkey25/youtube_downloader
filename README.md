@@ -119,6 +119,7 @@ validation, the primary engine, and the legacy fallback; retries do not reset
 that deadline. On the Linux host, the 144 MiB ceiling is applied to the helper's
 whole process group, including FFmpeg. HLS manifests are bounded by their actual
 body size even when `Content-Length` is absent, malformed, or too small.
+HLS and DASH downloads fail if a media segment remains unavailable after retries.
 
 The rolling global quota is shared by all clients in addition to the per-client
 quota. These anonymous, in-memory quotas protect a small public service; they
