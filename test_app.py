@@ -1458,7 +1458,9 @@ class AppTest(unittest.TestCase):
                     f"bv*[filesize<={target.MAX_MEDIA_BYTES}]",
                     target.VIDEO_FORMAT,
                 )
-                self.assertEqual(options["merge_output_format"], "mp4")
+                self.assertEqual(
+                    options["merge_output_format"], target.VIDEO_MERGE_FORMAT
+                )
                 self.assertNotIn("postprocessors", options)
             legacy.assert_not_called()
             for path in target.DOWNLOAD_PATH.iterdir():
@@ -1813,6 +1815,41 @@ class AppTest(unittest.TestCase):
             )
 
         self.assertEqual([item["format_id"] for item in selected], ["safe"])
+
+    def test_video_prefers_available_audio_before_a_silent_mp4(self) -> None:
+        video = {
+            "format_id": "video", "ext": "mp4", "acodec": "none",
+            "vcodec": "h264", "protocol": "https",
+        }
+        audio = {
+            "format_id": "audio", "ext": "webm", "acodec": "opus",
+            "vcodec": "none", "protocol": "https",
+        }
+        aac = {**audio, "ext": "m4a", "acodec": "mp4a.40.2"}
+        with target.YtDlp({
+            "quiet": True, "merge_output_format": target.VIDEO_MERGE_FORMAT,
+        }) as client:
+            select = client.build_format_selector(target.VIDEO_FORMAT)
+            for size_field in ("filesize", "filesize_approx", None):
+                sized_video = (
+                    {**video, size_field: 2 * 1024**2} if size_field else video
+                )
+                sized_audio = {**audio, size_field: 64 * 1024} if size_field else audio
+                for formats, expected in (
+                    ([sized_video, sized_audio], ("video+audio", "mkv")),
+                    ([sized_video, aac], ("video+audio", "mp4")),
+                    ([sized_video], ("video", "mp4")),
+                ):
+                    with self.subTest(sizes=size_field, expected=expected):
+                        matches = list(select({
+                            "formats": formats,
+                            "incomplete_formats": len(formats) == 1,
+                            "has_merged_format": False,
+                        }))
+                        self.assertEqual(
+                            [(item["format_id"], item["ext"]) for item in matches],
+                            [expected],
+                        )
 
     def test_primary_never_publishes_dash_with_a_missing_segment(self) -> None:
         info = self.media_info(

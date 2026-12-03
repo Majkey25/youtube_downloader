@@ -1,4 +1,4 @@
-const state = { url: '', playlistIndex: null, file: null, busy: false };
+const state = { url: '', playlist: null, playlistIndex: null, file: null, busy: false };
 
 const form = document.getElementById('inspectForm');
 const linkInput = document.getElementById('mediaUrl');
@@ -175,7 +175,13 @@ const showFacts = (payload) => {
     setHidden(inspectionPanel, false);
 };
 
+const showPlaylistFacts = (payload) => {
+    showFacts(payload);
+    durationLabel.textContent = 'Choose one item';
+};
+
 const clearInspection = () => {
+    state.playlist = null;
     setHidden(inspectionPanel, true);
     setHidden(playlistBlock, true);
     setHidden(outputBlock, true);
@@ -258,7 +264,8 @@ const showMedia = (payload) => {
 
 const inspectPlaylistItem = async () => {
     const index = Number(playlistSelect.value);
-    if (!Number.isInteger(index) || index < 1 || state.busy) {
+    const playlist = state.playlist;
+    if (!playlist || !Number.isInteger(index) || index < 1 || state.busy) {
         return;
     }
     state.playlistIndex = index;
@@ -273,6 +280,9 @@ const inspectPlaylistItem = async () => {
         });
         showMedia(payload);
     } catch (error) {
+        state.playlistIndex = null;
+        playlistSelect.selectedIndex = 0;
+        showPlaylistFacts(playlist);
         const message = error instanceof Error ? error.message : 'Inspection failed. Try again.';
         setStatus(`ERROR // ${message}`, 'error');
     } finally {
@@ -285,8 +295,6 @@ const showPlaylist = (payload) => {
     if (entries.length === 0) {
         throw new Error('This playlist has no selectable public items.');
     }
-    showFacts(payload);
-    durationLabel.textContent = 'Choose one item';
     const placeholder = new Option('Select an item…', '');
     placeholder.disabled = true;
     placeholder.selected = true;
@@ -301,6 +309,8 @@ const showPlaylist = (payload) => {
     if (playlistSelect.options.length === 1) {
         throw new Error('This playlist has no selectable public items.');
     }
+    state.playlist = payload;
+    showPlaylistFacts(payload);
     playlistNote.textContent = payload.truncated
         ? 'Showing the first 50 items. Only one item can be downloaded.'
         : 'Only one selected item can be downloaded.';

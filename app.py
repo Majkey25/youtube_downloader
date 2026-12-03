@@ -352,6 +352,7 @@ JOB_POLL_SECONDS = 0.05
 MAX_DELETE_FILES = 1
 VIDEO_STREAM_MAX_BYTES = MAX_MEDIA_BYTES * 60 // 100
 VIDEO_AUDIO_MAX_BYTES = MAX_MEDIA_BYTES * 35 // 100
+VIDEO_MERGE_FORMAT = "mp4/mkv"
 AUDIO_FORMAT = "/".join(
     (
         f"ba[acodec^=mp3][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
@@ -376,22 +377,23 @@ VIDEO_FORMAT = "/".join(
         f"b[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
         f"{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
-        f"{SAFE_PROTOCOL_FILTER}",
         f"bv*[filesize<={VIDEO_STREAM_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}"
         f"+ba[filesize<={VIDEO_AUDIO_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"bv*[filesize_approx<={VIDEO_STREAM_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}"
         f"+ba[filesize_approx<={VIDEO_AUDIO_MAX_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"b[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
         f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}+ba[ext=m4a]{SAFE_PROTOCOL_FILTER}",
         f"b[ext=mp4]{SAFE_PROTOCOL_FILTER}",
-        f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}",
         f"bv*{SAFE_PROTOCOL_FILTER}+ba{SAFE_PROTOCOL_FILTER}",
         f"b{SAFE_PROTOCOL_FILTER}",
+        # A standalone video can omit audio even when a separate track exists.
+        f"bv*[ext=mp4][filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[ext=mp4][filesize_approx<={MAX_MEDIA_BYTES}]"
+        f"{SAFE_PROTOCOL_FILTER}",
+        f"bv*[filesize<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[filesize_approx<={MAX_MEDIA_BYTES}]{SAFE_PROTOCOL_FILTER}",
+        f"bv*[ext=mp4]{SAFE_PROTOCOL_FILTER}",
         f"bv*{SAFE_PROTOCOL_FILTER}",
     )
 )
@@ -1336,7 +1338,7 @@ def download_with_ytdlp(
             }
         ]
     else:
-        options["merge_output_format"] = "mp4"
+        options["merge_output_format"] = VIDEO_MERGE_FORMAT
     try:
         with (
             public_network_only(),
