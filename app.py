@@ -20,7 +20,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic, sleep, time
@@ -343,8 +343,9 @@ CLAIM_PATTERN = re.compile(
     rf"(?P<ready>yt-download-.+-[0-9a-f]{{32}}\."
     rf"(?:{SAFE_EXTENSION_PATTERN}))\.(?P<claim>[0-9a-f]{{32}})\.sending"
 )
+JOB_CONTROL_SUFFIXES = ("request", "result", "lock")
 JOB_CONTROL_PATTERN = re.compile(
-    r"\.yt-job-(?P<job_id>[0-9a-f]{32})\.(?:request|result|lock)"
+    rf"\.yt-job-(?P<job_id>[0-9a-f]{{32}})\.(?:{'|'.join(JOB_CONTROL_SUFFIXES)})"
 )
 JOB_RESULT_MAX_BYTES = 64 * 1024
 JOB_REAP_SECONDS = 5.0
@@ -1282,6 +1283,8 @@ def _finish_job(job_prefix: str, mode: OutputMode) -> DownloadedFile:
         raise EngineError("The media engine produced an invalid output name.")
     size = output.stat().st_size
     try:
+        # yt-dlp preserves the oldest input time when merging. Start expiry here.
+        os.utime(output)
         os.link(output, ready)
     except FileExistsError as error:
         raise EngineError("The completed media file already exists.") from error
@@ -1377,6 +1380,10 @@ def download_with_legacy(
     job_id: str,
 ) -> DownloadedFile:
     job_prefix = _job_prefix(metadata, job_id)
+    # youtube-dl can resume a partial or accept an existing file as complete.
+    # The failed primary may have selected an entirely different stream.
+    if _job_artifacts(job_prefix):
+        raise EngineError("The previous download could not be cleaned up. Try again.")
     options: dict[str, object] = {
         "cachedir": False,
         "quiet": True,
@@ -1509,6 +1516,27 @@ def _acquire_operation_lock() -> BinaryIO | None:
     return handle
 
 
+@contextmanager
+def _operation_slot() -> Generator[BinaryIO | None, None, None]:
+    with ExitStack() as cleanup:
+        if not DOWNLOAD_SLOT.acquire(blocking=False):
+            yield None
+            return
+        cleanup.callback(DOWNLOAD_SLOT.release)
+        operation_lock = _acquire_operation_lock()
+        if operation_lock is None:
+            yield None
+            return
+        cleanup.callback(_close_locked, operation_lock)
+        try:
+            yield operation_lock
+        except JobReapError:
+            # A worker may still be running. Keep both locks until process exit.
+            ORPHANED_OPERATION_LOCKS.append(operation_lock)
+            cleanup.pop_all()
+            raise
+
+
 def _claim_original(claim: Path) -> Path | None:
     match = CLAIM_PATTERN.fullmatch(claim.name)
     if match is None or claim.parent != DOWNLOAD_PATH:
@@ -1582,17 +1610,17 @@ def _unlink_locked(target: Path, handle: BinaryIO) -> bool:
 
 
 def _cleanup_downloads_locked(now: float) -> None:
-    control_job_ids = {
-        match.group("job_id")
-        for target in DOWNLOAD_PATH.iterdir()
-        if (match := JOB_CONTROL_PATTERN.fullmatch(target.name)) is not None
-    }
-    for job_id in control_job_ids:
+    job_controls: dict[str, list[Path]] = {}
+    for target in DOWNLOAD_PATH.iterdir():
+        if match := JOB_CONTROL_PATTERN.fullmatch(target.name):
+            job_controls.setdefault(match.group("job_id"), []).append(target)
+    for job_id, controls in job_controls.items():
         if _job_is_active(job_id):
             continue
-        cleanup_job_id(job_id, include_ready=True)
-        for suffix in ("request", "result", "lock"):
-            control_path = DOWNLOAD_PATH / f".yt-job-{job_id}.{suffix}"
+        # A worker starts with all three controls. A partial set can be left
+        # by a successful handoff whose control cleanup was interrupted.
+        cleanup_job_id(job_id, include_ready=len(controls) == len(JOB_CONTROL_SUFFIXES))
+        for control_path in controls:
             try:
                 control_path.unlink(missing_ok=True)
             except OSError as error:
@@ -1745,7 +1773,7 @@ def _execute_job(payload: Mapping[str, object], job_id: str) -> dict[str, object
 
 def _job_control_path(job_id: str, suffix: str) -> Path:
     validated_job_id = _validate_job_id(job_id)
-    if suffix not in {"request", "result", "lock"}:
+    if suffix not in JOB_CONTROL_SUFFIXES:
         raise EngineError("The media job control path is invalid.")
     return DOWNLOAD_PATH / f".yt-job-{validated_job_id}.{suffix}"
 
@@ -2120,6 +2148,10 @@ def run_job(
     encoded_request = json.dumps(request_payload, separators=(",", ":")).encode()
     if len(encoded_request) > MAX_REQUEST_BYTES:
         raise InputError("The media job request is too large.")
+    # The operation lock serializes new jobs. Never claim an existing job's
+    # artifacts for cleanup, even if its worker has already exited.
+    if any(DOWNLOAD_PATH.glob(f"*-{job_id}.*")):
+        raise EngineError("The media job identifier is already in use.")
     lock_handle: BinaryIO | None = None
     process: subprocess.Popen[bytes] | None = None
     liveness_read: int | None = None
@@ -2217,15 +2249,20 @@ def run_job(
                 cleanup_job_id(job_id, include_ready=True)
             if lock_handle is not None:
                 _close_locked(lock_handle)
+            removed_control = False
             for control_path in (request_path, result_path, lock_path):
                 try:
                     control_path.unlink(missing_ok=True)
+                    removed_control = True
                 except OSError as error:
                     logging.error(
                         "Failed to remove job control file %s: %s",
                         control_path,
                         error,
                     )
+            # A full set still identifies an abandoned job to startup cleanup.
+            if succeeded and operation == "download" and not removed_control:
+                raise EngineError("The download could not be finalized. Try again.")
         if reap_error is not None:
             raise reap_error
     if caught_reap_error is not None:
@@ -2373,18 +2410,12 @@ def add_response_headers(response: Response) -> Response:
 
 @app.route("/")
 def index() -> str:
-    if DOWNLOAD_SLOT.acquire(blocking=False):
-        operation_lock = _acquire_operation_lock()
-        try:
-            if operation_lock is not None:
-                try:
-                    cleanup_stale_downloads()
-                except Exception:  # noqa: BLE001
-                    logging.exception("Idle cleanup failed")
-        finally:
-            if operation_lock is not None:
-                _close_locked(operation_lock)
-            DOWNLOAD_SLOT.release()
+    with _operation_slot() as operation_lock:
+        if operation_lock is not None:
+            try:
+                cleanup_stale_downloads()
+            except Exception:  # noqa: BLE001
+                logging.exception("Idle cleanup failed")
     return render_template("index.html")
 
 
@@ -2395,74 +2426,37 @@ def service_worker() -> Response:
 
 @app.route("/inspect", methods=["POST"])
 def inspect() -> Response | tuple[Response, int]:
-    if not request_origin_is_allowed():
-        return jsonify({"error": "Origin is not allowed."}), 403
-    try:
-        link, playlist_index, _mode = _request_payload(download=False)
-    except InputError as error:
-        return _error_response(error)
-    if operation_rate_limit_exceeded(request_client_id()):
-        return jsonify({"error": "Request limit reached. Try again later."}), 429
-    if not DOWNLOAD_SLOT.acquire(blocking=False):
-        return jsonify({"error": "Another operation is running. Try again soon."}), 429
-    operation_lock = _acquire_operation_lock()
-    if operation_lock is None:
-        DOWNLOAD_SLOT.release()
-        return jsonify({"error": "Another operation is running. Try again soon."}), 429
-    release_slot = True
-    try:
-        cleanup_stale_downloads()
-        return jsonify(run_job("inspect", link, playlist_index, None, operation_lock))
-    except JobReapError as error:
-        release_slot = False
-        return _error_response(error)
-    except (
-        InputError,
-        UnsupportedMediaError,
-        MediaLimitError,
-        StorageLimitError,
-        OperationTimeoutError,
-        EngineError,
-    ) as error:
-        return _error_response(error)
-    except Exception:  # noqa: BLE001
-        logging.exception("Unexpected inspection error")
-        return jsonify({"error": "Unexpected server error. Please try again."}), 500
-    finally:
-        if release_slot:
-            _close_locked(operation_lock)
-            DOWNLOAD_SLOT.release()
-        else:
-            ORPHANED_OPERATION_LOCKS.append(operation_lock)
+    return _media_request("inspect")
 
 
 @app.route("/download", methods=["POST"])
 def download() -> Response | tuple[Response, int]:
+    return _media_request("download")
+
+
+def _media_request(
+    operation: Literal["inspect", "download"],
+) -> Response | tuple[Response, int]:
     if not request_origin_is_allowed():
         return jsonify({"error": "Origin is not allowed."}), 403
     try:
-        link, playlist_index, mode = _request_payload(download=True)
+        link, playlist_index, mode = _request_payload(download=operation == "download")
     except InputError as error:
         return _error_response(error)
-    assert mode is not None
     if operation_rate_limit_exceeded(request_client_id()):
         return jsonify({"error": "Request limit reached. Try again later."}), 429
-    if not DOWNLOAD_SLOT.acquire(blocking=False):
-        return jsonify({"error": "Another operation is running. Try again soon."}), 429
-    operation_lock = _acquire_operation_lock()
-    if operation_lock is None:
-        DOWNLOAD_SLOT.release()
-        return jsonify({"error": "Another operation is running. Try again soon."}), 429
-    release_slot = True
     try:
-        cleanup_stale_downloads()
-        ensure_storage_capacity()
-        return jsonify(
-            run_job("download", link, playlist_index, mode, operation_lock)
-        )
-    except JobReapError as error:
-        release_slot = False
-        return _error_response(error)
+        with _operation_slot() as operation_lock:
+            if operation_lock is None:
+                message = "Another operation is running. Try again soon."
+                return jsonify({"error": message}), 429
+            cleanup_stale_downloads()
+            if operation == "download":
+                assert mode is not None
+                ensure_storage_capacity()
+            return jsonify(
+                run_job(operation, link, playlist_index, mode, operation_lock)
+            )
     except (
         InputError,
         UnsupportedMediaError,
@@ -2473,14 +2467,9 @@ def download() -> Response | tuple[Response, int]:
     ) as error:
         return _error_response(error)
     except Exception:  # noqa: BLE001
-        logging.exception("Unexpected download error")
+        action = "inspection" if operation == "inspect" else "download"
+        logging.exception("Unexpected %s error", action)
         return jsonify({"error": "Unexpected server error. Please try again."}), 500
-    finally:
-        if release_slot:
-            _close_locked(operation_lock)
-            DOWNLOAD_SLOT.release()
-        else:
-            ORPHANED_OPERATION_LOCKS.append(operation_lock)
 
 
 @app.errorhandler(413)

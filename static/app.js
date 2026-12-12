@@ -1,4 +1,4 @@
-const state = { url: '', playlist: null, playlistIndex: null, file: null, busy: false };
+const state = { url: '', playlist: null, playlistIndex: null, file: null, request: null };
 
 const form = document.getElementById('inspectForm');
 const linkInput = document.getElementById('mediaUrl');
@@ -64,10 +64,10 @@ const setStatus = (message, tone = 'idle') => {
 };
 
 const setBusy = (busy, message = '') => {
-    state.busy = busy;
+    state.request = busy ? new AbortController() : null;
     linkInput.disabled = busy;
-    analyzeButton.disabled = busy || backendIsMissing;
-    analyzeButton.textContent = busy ? 'Working…' : 'Analyze';
+    analyzeButton.disabled = backendIsMissing;
+    analyzeButton.textContent = busy ? 'Stop waiting' : 'Analyze';
     playlistSelect.disabled = busy;
     outputButtons.querySelectorAll('button').forEach((button) => {
         button.disabled = busy;
@@ -99,13 +99,10 @@ const handleInput = () => {
     if (!state.url || linkInput.value.trim() === state.url) {
         return;
     }
-    const filename = state.file;
     state.url = '';
     state.playlistIndex = null;
-    state.file = null;
     clearInspection();
     setStatus('READY // Analyze the changed URL.', 'idle');
-    void deleteFile(filename);
 };
 
 const deleteFile = async (filename, keepalive = false) => {
@@ -121,20 +118,23 @@ const deleteFile = async (filename, keepalive = false) => {
     }
 };
 
-const releaseFile = async () => {
-    const filename = state.file;
-    state.file = null;
-    setHidden(readyBlock, true);
-    await deleteFile(filename);
+const replaceFile = (filename) => {
+    const previous = state.file;
+    state.file = filename;
+    if (previous !== filename) {
+        void deleteFile(previous);
+    }
 };
 
 const requestJson = async (path, body) => {
+    const { signal } = state.request;
     let response;
     try {
         response = await fetch(buildUrl(path), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
+            signal,
         });
     } catch {
         throw new Error('Cannot reach the download server. Try again later.');
@@ -150,6 +150,15 @@ const requestJson = async (path, body) => {
         throw new Error(typeof payload?.error === 'string' ? payload.error : 'Request failed.');
     }
     return payload;
+};
+
+const showRequestError = (error, fallback) => {
+    if (state.request.signal.aborted) {
+        setStatus('STOPPED WAITING // The server may still be working. Try again later.');
+        return;
+    }
+    const message = error instanceof Error ? error.message : fallback;
+    setStatus(`ERROR // ${message}`, 'error');
 };
 
 const formatDuration = (seconds) => {
@@ -181,6 +190,7 @@ const showPlaylistFacts = (payload) => {
 };
 
 const clearInspection = () => {
+    replaceFile(null);
     state.playlist = null;
     setHidden(inspectionPanel, true);
     setHidden(playlistBlock, true);
@@ -198,37 +208,37 @@ const showReadyFile = (payload) => {
     if (!file || typeof file.name !== 'string' || !file.name) {
         throw new Error('The download server returned incomplete file information.');
     }
-    state.file = file.name;
     const extension = typeof file.extension === 'string' ? file.extension.toUpperCase() : 'FILE';
     const mode = typeof file.mode === 'string' ? file.mode.toUpperCase() : 'MEDIA';
     const size = Number.isFinite(file.size_bytes)
         ? ` // ${(file.size_bytes / 1048576).toFixed(1)} MiB`
         : '';
-    readyMeta.textContent = `${mode} // ${extension}${size}`;
     downloadAnchor.href = `${buildUrl('downloads')}/${encodeURIComponent(file.name)}`;
     downloadAnchor.download = file.name;
     downloadAnchor.textContent = `Download .${extension}`;
+    readyMeta.textContent = `${mode} // ${extension}${size}`;
+    showFacts(payload);
+    replaceFile(file.name);
     setHidden(readyBlock, false);
     setStatus('READY // Open the file once. The server copy is then removed.', 'ready');
 };
 
 const downloadMode = async (mode) => {
-    if (state.busy) {
+    if (state.request) {
         return;
     }
     setBusy(true, `CREATING ${mode.toUpperCase()} // Keep this tab open.`);
+    setHidden(readyBlock, true);
     try {
-        await releaseFile();
         const body = { url: state.url, mode };
         if (state.playlistIndex !== null) {
             body.playlist_index = state.playlistIndex;
         }
         const payload = await requestJson('download', body);
-        showFacts(payload);
         showReadyFile(payload);
     } catch (error) {
-        const message = error instanceof Error ? error.message : 'Download failed. Try again.';
-        setStatus(`ERROR // ${message}`, 'error');
+        setHidden(readyBlock, !state.file);
+        showRequestError(error, 'Download failed. Try again.');
     } finally {
         setBusy(false);
     }
@@ -265,7 +275,7 @@ const showMedia = (payload) => {
 const inspectPlaylistItem = async () => {
     const index = Number(playlistSelect.value);
     const playlist = state.playlist;
-    if (!playlist || !Number.isInteger(index) || index < 1 || state.busy) {
+    if (!playlist || !Number.isInteger(index) || index < 1 || state.request) {
         return;
     }
     state.playlistIndex = index;
@@ -273,7 +283,7 @@ const inspectPlaylistItem = async () => {
     setHidden(readyBlock, true);
     setBusy(true, `INSPECTING ITEM ${index} // Checking available outputs.`);
     try {
-        await releaseFile();
+        replaceFile(null);
         const payload = await requestJson('inspect', {
             url: state.url,
             playlist_index: index,
@@ -283,8 +293,7 @@ const inspectPlaylistItem = async () => {
         state.playlistIndex = null;
         playlistSelect.selectedIndex = 0;
         showPlaylistFacts(playlist);
-        const message = error instanceof Error ? error.message : 'Inspection failed. Try again.';
-        setStatus(`ERROR // ${message}`, 'error');
+        showRequestError(error, 'Inspection failed. Try again.');
     } finally {
         setBusy(false);
     }
@@ -319,9 +328,24 @@ const showPlaylist = (payload) => {
     setStatus('PLAYLIST // Choose one item to inspect.', 'ready');
 };
 
+// The button changes action in place. Ignore a held Enter key or a double-click.
+analyzeButton.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.repeat) {
+        event.preventDefault();
+    }
+});
+analyzeButton.addEventListener('click', (event) => {
+    if (event.detail > 1) {
+        event.preventDefault();
+    } else if (state.request) {
+        event.preventDefault();
+        state.request.abort();
+    }
+});
+
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (state.busy || backendIsMissing || !form.reportValidity()) {
+    if (state.request || backendIsMissing || !form.reportValidity()) {
         return;
     }
     const url = linkInput.value.trim();
@@ -329,7 +353,6 @@ form.addEventListener('submit', async (event) => {
     state.playlistIndex = null;
     setBusy(true, 'ANALYZING // Identifying source and available outputs.');
     try {
-        await releaseFile();
         clearInspection();
         const payload = await requestJson('inspect', { url });
         if (payload?.kind === 'playlist') {
@@ -338,9 +361,8 @@ form.addEventListener('submit', async (event) => {
             showMedia(payload);
         }
     } catch (error) {
-        const message = error instanceof Error ? error.message : 'Inspection failed. Try again.';
         clearInspection();
-        setStatus(`ERROR // ${message}`, 'error');
+        showRequestError(error, 'Inspection failed. Try again.');
     } finally {
         setBusy(false);
     }

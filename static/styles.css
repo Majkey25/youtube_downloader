@@ -196,7 +196,7 @@ input[type="url"]::placeholder {
     --button-bg: var(--accent);
     --button-fg: var(--on-accent);
     --button-hover-bg: var(--paper);
-    --button-hover-fg: var(--accent);
+    --button-hover-fg: var(--error);
     min-width: 146px;
     border-color: var(--accent);
 }
