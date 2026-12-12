@@ -13,8 +13,9 @@ import wave
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
+from threading import BoundedSemaphore
 from types import SimpleNamespace
-from typing import cast
+from typing import BinaryIO, cast
 from unittest.mock import ANY, MagicMock, call, patch
 
 from flask.testing import FlaskClient
@@ -958,6 +959,57 @@ class AppTest(unittest.TestCase):
             acquire.assert_called_once_with(blocking=False)
             release.assert_called_once_with()
 
+    def test_operation_slot_recovers_after_lock_errors(self) -> None:
+        close = target._close_locked
+
+        def fail_close(handle: BinaryIO) -> None:
+            close(handle)
+            raise OSError("lock close failed")
+
+        for endpoint, failure in (
+            (
+                "/download",
+                patch.object(target, "_acquire_operation_lock", side_effect=OSError),
+            ),
+            ("/inspect", patch.object(target, "_close_locked", side_effect=fail_close)),
+        ):
+            payload = {"url": YOUTUBE_URL}
+            if endpoint == "/download":
+                payload["mode"] = "audio"
+            with (
+                self.subTest(endpoint=endpoint),
+                patch.object(target, "DOWNLOAD_SLOT", BoundedSemaphore(1)),
+                patch.object(target, "run_job", return_value=self.media_response()),
+                patch.dict(target.app.config, PROPAGATE_EXCEPTIONS=False),
+            ):
+                with failure, self.assertLogs(level="ERROR"):
+                    failed = self.client.post(
+                        endpoint, json=payload, headers=self.headers
+                    )
+                self.assertEqual(failed.status_code, 500)
+                retry = self.client.post(
+                    "/inspect", json={"url": YOUTUBE_URL}, headers=self.headers
+                )
+                self.assertEqual(retry.status_code, 200)
+
+    def test_unreaped_worker_keeps_slot_and_operation_lock(self) -> None:
+        with (
+            patch.object(target, "DOWNLOAD_SLOT", BoundedSemaphore(1)),
+            patch.object(target, "run_job", side_effect=target.JobReapError("active")),
+        ):
+            failed = self.client.post(
+                "/inspect", json={"url": YOUTUBE_URL}, headers=self.headers
+            )
+            retry = self.client.post(
+                "/download",
+                json={"url": YOUTUBE_URL, "mode": "audio"},
+                headers=self.headers,
+            )
+            self.assertEqual(failed.status_code, 502)
+            self.assertEqual(retry.status_code, 429)
+            self.assertFalse(target.DOWNLOAD_SLOT.acquire(blocking=False))
+            self.assertIsNone(target._acquire_operation_lock())
+
     def test_json_routes_reject_invalid_playlist_indexes_before_engine(self) -> None:
         with (
             patch.object(target, "MAX_PLAYLIST_ITEMS", 50),
@@ -1328,6 +1380,32 @@ class AppTest(unittest.TestCase):
                     "b" * 32,
                 )
             disallowed_legacy.assert_not_called()
+
+    def test_fallback_never_publishes_files_left_by_a_failed_primary(self) -> None:
+        metadata = self.media_response()
+        job_id = "d" * 32
+        prefix = target._job_prefix(metadata, job_id)
+        stale = target.DOWNLOAD_PATH / f"{prefix}.mp4"
+        info = self.media_info(
+            formats=[
+                {"format_id": "18", "ext": "mp4", "acodec": "aac", "vcodec": "mp4v"}
+            ],
+        )
+
+        def fail_primary(*_args: object) -> None:
+            stale.write_bytes(b"unfinished primary")
+            raise target.EngineError("primary failed")
+
+        with (
+            patch.object(target, "download_with_ytdlp", side_effect=fail_primary),
+            patch.object(LegacyYoutubeIE, "_real_extract", return_value=info),
+            patch.object(HttpFD, "real_download", side_effect=AssertionError),
+            self.assertRaises(target.EngineError),
+        ):
+            target.download_media(YOUTUBE_URL, "video", None, metadata, job_id)
+        self.assertFalse(list(target.DOWNLOAD_PATH.glob("yt-download-*")))
+        target.cleanup_job_id(job_id, include_ready=True)
+        self.assertFalse(stale.exists())
 
     def test_download_does_not_hide_non_engine_errors(self) -> None:
         metadata = self.media_response()
@@ -2543,6 +2621,25 @@ class AppTest(unittest.TestCase):
         self.assertFalse(any(artifact.exists() for artifact in matching))
         self.assertTrue(unrelated.exists())
 
+    def test_job_id_collision_preserves_existing_files(self) -> None:
+        job_id = "7" * 32
+        ready = target.DOWNLOAD_PATH / f"yt-download-title-{job_id}.mp3"
+        lock = target._acquire_operation_lock()
+        assert lock is not None
+        self.addCleanup(target._close_locked, lock)
+        with (
+            patch.object(target, "uuid4", return_value=SimpleNamespace(hex=job_id)),
+            patch.object(target.subprocess, "Popen", side_effect=OSError) as launch,
+        ):
+            for existing in (ready, target._job_lock_path(job_id)):
+                with self.subTest(path=existing.name):
+                    existing.write_bytes(b"original")
+                    with self.assertRaises(target.EngineError):
+                        target.run_job("download", YOUTUBE_URL, None, "audio", lock)
+                    self.assertEqual(existing.read_bytes(), b"original")
+                    existing.unlink()
+            self.assertFalse(launch.called)
+
     def test_work_output_is_not_public_until_atomic_publish(self) -> None:
         job_id = "7" * 32
         work_prefix = target._job_prefix({"title": "Title"}, job_id)
@@ -2564,6 +2661,24 @@ class AppTest(unittest.TestCase):
             target._finish_job(work_prefix, "video")
         self.assertEqual(ready.read_bytes(), original)
         self.assertEqual(collision_work.read_bytes(), b"new")
+
+    def test_ready_file_ttl_starts_at_publication(self) -> None:
+        prefix = target._job_prefix({"title": "Merged"}, "8" * 32)
+        work = target.DOWNLOAD_PATH / f"{prefix}.mp4"
+        work.write_bytes(b"merged media")
+        first_track = target.time() - target.SMALL_FILE_TTL_SECONDS - 60
+        os.utime(work, (first_track, first_track))
+
+        published = target.time()
+        result = target._finish_job(prefix, "video")
+        url = f"/downloads/{result['name']}"
+        with patch.object(
+            target, "time", return_value=published + target.SMALL_FILE_TTL_SECONDS - 1
+        ):
+            target.cleanup_stale_downloads()
+            with self.client.get(url, buffered=True) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, b"merged media")
 
     def test_progress_hook_enforces_cumulative_job_size(self) -> None:
         job_prefix = f"yt-download-test-{'f' * 32}"
@@ -2723,6 +2838,61 @@ class AppTest(unittest.TestCase):
         self.assertFalse(orphan_ready.exists())
         self.assertFalse(orphan_work.exists())
         self.assertTrue(unrelated.exists())
+
+    def test_leftover_control_does_not_invalidate_a_published_download(self) -> None:
+        job_id = "c" * 32
+        ready = target.DOWNLOAD_PATH / f"yt-download-title-{job_id}.mp3"
+        result = target._job_control_path(job_id, "result")
+        process = MagicMock(returncode=0)
+        process.poll.return_value = 0
+        original_unlink = Path.unlink
+
+        def finish_worker(*_args: object) -> None:
+            ready.write_bytes(b"media")
+            value = {
+                "status": "ready",
+                "source": "YouTube",
+                "title": "Title",
+                "engine": "yt-dlp",
+                "file": {**self.downloaded_file(), "name": ready.name},
+            }
+            target._write_job_result(result, {"ok": True, "value": value})
+
+        def fail_cleanup(path: Path, missing_ok: bool = False) -> None:
+            if path in blocked:
+                raise PermissionError("control still in use")
+            original_unlink(path, missing_ok=missing_ok)
+
+        controls = {
+            target._job_control_path(job_id, suffix)
+            for suffix in ("request", "result", "lock")
+        }
+        for blocked, status in (({result}, 200), (controls, 502)):
+            with (
+                self.subTest(blocked=len(blocked)),
+                patch.object(target, "uuid4", return_value=SimpleNamespace(hex=job_id)),
+                patch.object(target.subprocess, "Popen", return_value=process),
+                patch.object(target, "_wait_for_job", side_effect=finish_worker),
+                patch.object(Path, "unlink", autospec=True, side_effect=fail_cleanup),
+                self.assertLogs(level="ERROR"),
+            ):
+                response = self.client.post(
+                    "/download",
+                    json={"url": YOUTUBE_URL, "mode": "audio"},
+                    headers=self.headers,
+                )
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(set(target.DOWNLOAD_PATH.glob(".yt-job-*")), blocked)
+            target.cleanup_stale_downloads()
+            self.assertFalse(list(target.DOWNLOAD_PATH.glob(".yt-job-*")))
+            if status == 200:
+                self.assertEqual(response.get_json()["file"]["name"], ready.name)
+                with self.client.get(f"/downloads/{ready.name}", buffered=True) as file:
+                    self.assertEqual(file.status_code, 200)
+                    self.assertEqual(file.data, b"media")
+            else:
+                self.assertNotIn("file", response.get_json())
+                self.assertFalse(ready.exists())
 
     def test_operation_lock_and_claim_lock_work_across_processes(self) -> None:
         context = multiprocessing.get_context("spawn")
