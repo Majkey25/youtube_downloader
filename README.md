@@ -15,6 +15,23 @@ kept as a narrow fallback for direct, single-video YouTube URLs.
 
 ## Architecture
 
+A playlist URL goes through two decisions. First choose one entry, then choose a format available for that entry.
+
+```mermaid
+sequenceDiagram
+    participant UI as Browser
+    participant API as Flask
+    UI->>API: POST /inspect
+    API-->>UI: Metadata and available choices
+    UI->>API: POST /download for one selection
+    API->>API: Check the source and prepare the file
+    API-->>UI: Temporary download URL
+    UI->>API: GET /downloads/filename
+    API-->>UI: Stream the file
+```
+
+If the form loads but inspection fails, check the API address in [the client configuration](static/config.js) and the response from `/inspect`. If inspection works but a video option is missing, check whether the selected item has a video stream. The [Flask routes](app.py) handle both requests.
+
 | Part | Host | Responsibility |
 | --- | --- | --- |
 | Static HTML/CSS/JavaScript | GitHub Pages | Link input, source display, playlist selection, and output controls |
