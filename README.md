@@ -302,6 +302,10 @@ DRM/paywall/access-control bypass, credential use, abusive bulk extraction, and
 unauthorized redistribution. It does not decide whether a particular download
 is lawful; obtain permission or legal advice when unsure.
 
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
+
 ## License
 
 Source code is available under the [MIT License](LICENSE). The hosted-service
