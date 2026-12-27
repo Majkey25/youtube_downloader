@@ -877,12 +877,16 @@ def source_name(info: Mapping[str, object], link: str) -> str:
     return hostname.removeprefix("www.")
 
 
-def _media_title(info: Mapping[str, object]) -> str:
+def _entry_title(info: Mapping[str, object]) -> str | None:
     for field in ("title", "id"):
         value = info.get(field)
         if isinstance(value, str) and value.strip():
             return value.strip()[:300]
-    return "Untitled media"
+    return None
+
+
+def _media_title(info: Mapping[str, object]) -> str:
+    return _entry_title(info) or "Untitled media"
 
 
 def _duration(value: object) -> int | float | None:
@@ -982,9 +986,8 @@ def playlist_response(
             break
         if not isinstance(raw_entry, Mapping):
             continue
-        title = raw_entry.get("title") or raw_entry.get("id")
-        if isinstance(title, str) and title.strip():
-            entries.append({"index": index, "title": title.strip()[:300]})
+        if title := _entry_title(raw_entry):
+            entries.append({"index": index, "title": title})
     if not entries:
         raise UnsupportedMediaError("No selectable playlist items were found.")
     return {
