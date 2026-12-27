@@ -605,6 +605,20 @@ class AppTest(unittest.TestCase):
         primary.assert_not_called()
         legacy.assert_not_called()
 
+    def test_blank_playlist_title_falls_back_to_id_without_renumbering(self) -> None:
+        info = {
+            "entries": [
+                {"title": "  "},
+                {"title": " \t ", "id": " clip-2 "},
+                {"title": " Episode 3 ", "id": "clip-3"},
+            ]
+        }
+        response = target.playlist_response(info, PLAYLIST_URL)
+        self.assertEqual(
+            response["entries"],
+            [{"index": 2, "title": "clip-2"}, {"index": 3, "title": "Episode 3"}],
+        )
+
     def test_bounds_playlist_entries_and_uses_one_based_indexes(self) -> None:
         info: dict[str, object] = {
             "_type": "playlist",
