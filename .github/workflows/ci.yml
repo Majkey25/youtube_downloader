@@ -49,8 +49,12 @@ jobs:
           persist-credentials: false
       - name: Build production image
         run: docker build --tag media-downloader:ci .
-      - name: Check image Deno runtime
-        run: docker run --rm --network none media-downloader:ci deno --version
+      - name: Check Deno and the fallback client in the production image
+        run: |
+          docker run --rm --network none media-downloader:ci sh -ec '
+            deno --version
+            python -c "import app; app._legacy_client({})"
+          '
       - name: Test Gunicorn delivery in production image
         run: |
           docker run --rm --network none \
