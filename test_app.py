@@ -2745,7 +2745,9 @@ class AppTest(unittest.TestCase):
 
         with patch.object(target, "MAX_MEDIA_BYTES", 4):
             hook = target.make_progress_hook(prefix)
-            with patch.object(Path, "stat", autospec=True, side_effect=Path.stat) as observed:
+            with patch.object(
+                Path, "stat", autospec=True, side_effect=Path.stat
+            ) as observed:
                 hook({"downloaded_bytes": 6})
             probes = [
                 call for call in observed.call_args_list if Path(call.args[0]) == part
