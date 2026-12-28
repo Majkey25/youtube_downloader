@@ -22,6 +22,7 @@ from collections.abc import (
 )
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
+from stat import S_ISREG
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic, sleep, time
 from typing import Any, BinaryIO, Literal, Protocol, TypedDict, cast
@@ -65,8 +66,6 @@ from flask import (  # noqa: E402
     send_from_directory,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
-from youtube_dl import YoutubeDL as BaseLegacyYoutubeDL  # noqa: E402
-from youtube_dl.utils import DownloadError as LegacyDownloadError  # noqa: E402
 from yt_dlp import YoutubeDL as BaseYtDlp  # noqa: E402
 from yt_dlp.dependencies import Cryptodome  # noqa: E402
 from yt_dlp.downloader import get_suitable_downloader  # noqa: E402
@@ -458,19 +457,26 @@ def _is_direct_legacy_format(info: Mapping[str, object]) -> bool:
     return parsed.scheme == protocol and parsed.hostname is not None
 
 
-class LegacyYoutubeDL(BaseLegacyYoutubeDL):
-    audio_job_prefix: str | None = None
+def _legacy_client(options: dict[str, object]):
+    # Importing youtube_dl loads hundreds of extractors in every new worker.
+    from youtube_dl import YoutubeDL
+    from youtube_dl.utils import DownloadError
 
-    def process_info(self, info_dict: dict[str, object]) -> None:
-        if not _is_direct_legacy_format(info_dict):
-            raise LegacyDownloadError(
-                "The fallback engine accepts only direct format 18."
-            )
-        super().process_info(info_dict)
+    class LegacyYoutubeDL(YoutubeDL):
+        audio_job_prefix: str | None = None
 
-    def post_process(self, filename: str, ie_info: dict[str, object]) -> None:
-        validate_audio_duration(self.audio_job_prefix, filename, ie_info)
-        super().post_process(filename, ie_info)
+        def process_info(self, info_dict: dict[str, object]) -> None:
+            if not _is_direct_legacy_format(info_dict):
+                raise DownloadError(
+                    "The fallback engine accepts only direct format 18."
+                )
+            super().process_info(info_dict)
+
+        def post_process(self, filename: str, ie_info: dict[str, object]) -> None:
+            validate_audio_duration(self.audio_job_prefix, filename, ie_info)
+            super().post_process(filename, ie_info)
+
+    return LegacyYoutubeDL(options)
 
 
 class DirectRequestsRH(RequestsRH):
@@ -1065,6 +1071,8 @@ def inspect_with_ytdlp(
 
 
 def inspect_with_legacy(link: str) -> Mapping[str, object]:
+    from youtube_dl.utils import DownloadError as LegacyDownloadError
+
     options: dict[str, object] = {
         "cachedir": False,
         "format": LEGACY_FORMAT,
@@ -1080,7 +1088,7 @@ def inspect_with_legacy(link: str) -> Mapping[str, object]:
         "youtube_player_js_variant": "actual",
     }
     try:
-        with public_network_only(), LegacyYoutubeDL(options) as client:
+        with public_network_only(), _legacy_client(options) as client:
             result = client.extract_info(link, download=False)
     except LegacyDownloadError as error:
         raise EngineError(
@@ -1176,11 +1184,14 @@ def make_progress_hook(
 ) -> Callable[[Mapping[str, object]], None]:
     def check_size(progress: Mapping[str, object]) -> None:
         total = 0
-        for target in _job_artifacts(job_prefix):
+        # Progress runs per chunk. Use one fresh stat for both file type and size.
+        for target in DOWNLOAD_PATH.glob(f"{job_prefix}.*"):
             try:
-                total += target.stat().st_size
+                metadata = target.stat()
             except FileNotFoundError:
                 continue
+            if S_ISREG(metadata.st_mode):
+                total += metadata.st_size
         downloaded_bytes = progress.get("downloaded_bytes")
         if (
             total == 0
@@ -1382,6 +1393,8 @@ def download_with_legacy(
     metadata: Mapping[str, object],
     job_id: str,
 ) -> DownloadedFile:
+    from youtube_dl.utils import DownloadError as LegacyDownloadError
+
     job_prefix = _job_prefix(metadata, job_id)
     # youtube-dl can resume a partial or accept an existing file as complete.
     # The failed primary may have selected an entirely different stream.
@@ -1414,7 +1427,7 @@ def download_with_legacy(
             }
         ]
     try:
-        with public_network_only(), LegacyYoutubeDL(options) as client:
+        with public_network_only(), _legacy_client(options) as client:
             if mode == "audio":
                 client.audio_job_prefix = job_prefix
             client.download([link])
