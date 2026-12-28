@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -20,9 +21,6 @@ from unittest.mock import ANY, MagicMock, call, patch
 
 from flask.testing import FlaskClient
 from werkzeug.http import parse_options_header
-from youtube_dl.downloader import get_suitable_downloader
-from youtube_dl.downloader.http import HttpFD
-from youtube_dl.extractor.youtube import YoutubeIE as LegacyYoutubeIE
 from yt_dlp.extractor.instagram import InstagramIE
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 
@@ -103,6 +101,17 @@ class AppTest(unittest.TestCase):
         self.assertEqual(os.environ.get("YTDLP_NO_PLUGINS"), "1")
         self.assertIn('os.environ["YTDLP_NO_PLUGINS"] = "1"', source)
         self.assertLess(source.index("YTDLP_NO_PLUGINS"), source.index("yt_dlp"))
+
+    def test_primary_startup_skips_the_fallback_extractors(self) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, app; assert 'youtube_dl' not in sys.modules",
+            ],
+            env={**os.environ, "DOWNLOAD_DIR": str(target.DOWNLOAD_PATH)},
+            check=True,
+        )
 
     def test_worker_watchdog_starts_before_third_party_imports(self) -> None:
         source = Path(target.__file__).read_text(encoding="utf-8")
@@ -681,7 +690,7 @@ class AppTest(unittest.TestCase):
                 self.subTest(playlist_index=playlist_index),
                 patch.object(target, "MAX_PLAYLIST_ITEMS", 50),
                 patch.object(target, "YtDlp", return_value=primary) as constructor,
-                patch.object(target, "LegacyYoutubeDL") as legacy,
+                patch.object(target, "_legacy_client") as legacy,
             ):
                 result = target.inspect_with_ytdlp(PLAYLIST_URL, playlist_index)
 
@@ -714,8 +723,12 @@ class AppTest(unittest.TestCase):
             legacy.assert_not_called()
 
     def test_legacy_downloader_only_accepts_direct_format_18(self) -> None:
-        downloader = object.__new__(target.LegacyYoutubeDL)
-        with patch.object(target.BaseLegacyYoutubeDL, "process_info") as parent:
+        from youtube_dl import YoutubeDL as BaseLegacyYoutubeDL
+        from youtube_dl.utils import DownloadError as LegacyDownloadError
+
+        with patch.object(BaseLegacyYoutubeDL, "__init__", return_value=None):
+            downloader = target._legacy_client({})
+        with patch.object(BaseLegacyYoutubeDL, "process_info") as parent:
             downloader.process_info(
                 {
                     "format_id": "18",
@@ -737,7 +750,7 @@ class AppTest(unittest.TestCase):
         for info in invalid_infos:
             with (
                 self.subTest(info=info),
-                self.assertRaisesRegex(target.LegacyDownloadError, "direct format 18"),
+                self.assertRaisesRegex(LegacyDownloadError, "direct format 18"),
             ):
                 downloader.process_info(info)
 
@@ -765,7 +778,7 @@ class AppTest(unittest.TestCase):
         )
         legacy.extract_info.return_value = selected
         with patch.object(
-            target, "LegacyYoutubeDL", return_value=legacy
+            target, "_legacy_client", return_value=legacy
         ) as constructor:
             result = target.inspect_with_legacy(YOUTUBE_URL)
 
@@ -793,7 +806,7 @@ class AppTest(unittest.TestCase):
             legacy.extract_info.return_value = invalid
             with (
                 self.subTest(invalid=invalid),
-                patch.object(target, "LegacyYoutubeDL", return_value=legacy),
+                patch.object(target, "_legacy_client", return_value=legacy),
                 self.assertRaises(target.EngineError),
             ):
                 target.inspect_with_legacy(YOUTUBE_URL)
@@ -1247,6 +1260,9 @@ class AppTest(unittest.TestCase):
         shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg is required"
     )
     def test_download_audio_with_missing_extractor_duration(self) -> None:
+        from youtube_dl.downloader.http import HttpFD
+        from youtube_dl.extractor.youtube import YoutubeIE as LegacyYoutubeIE
+
         source = target.DOWNLOAD_PATH / "source.mp4"
         subprocess.run(
             [
@@ -1396,6 +1412,9 @@ class AppTest(unittest.TestCase):
             disallowed_legacy.assert_not_called()
 
     def test_fallback_never_publishes_files_left_by_a_failed_primary(self) -> None:
+        from youtube_dl.downloader.http import HttpFD
+        from youtube_dl.extractor.youtube import YoutubeIE as LegacyYoutubeIE
+
         metadata = self.media_response()
         job_id = "d" * 32
         prefix = target._job_prefix(metadata, job_id)
@@ -1453,7 +1472,7 @@ class AppTest(unittest.TestCase):
                     return_value=SimpleNamespace(hex="a" * 32),
                 ),
                 patch.object(target, "YtDlp", return_value=primary) as constructor,
-                patch.object(target, "LegacyYoutubeDL") as legacy,
+                patch.object(target, "_legacy_client") as legacy,
             ):
 
                 def write_output(
@@ -2023,6 +2042,10 @@ class AppTest(unittest.TestCase):
         self.assertEqual(list(target.DOWNLOAD_PATH.iterdir()), [])
 
     def test_legacy_download_helper_outputs_one_file_and_cleans_failure(self) -> None:
+        from youtube_dl.downloader import get_suitable_downloader
+        from youtube_dl.downloader.http import HttpFD
+        from youtube_dl.utils import DownloadError as LegacyDownloadError
+
         metadata = self.media_response(engine="youtube-dl fallback")
         cases: tuple[tuple[target.OutputMode, str], ...] = (
             ("audio", "mp3"),
@@ -2040,7 +2063,7 @@ class AppTest(unittest.TestCase):
                 ),
                 patch.object(
                     target,
-                    "LegacyYoutubeDL",
+                    "_legacy_client",
                     return_value=legacy,
                 ) as constructor,
             ):
@@ -2119,7 +2142,7 @@ class AppTest(unittest.TestCase):
             ),
             patch.object(
                 target,
-                "LegacyYoutubeDL",
+                "_legacy_client",
                 return_value=failed,
             ) as constructor,
         ):
@@ -2129,7 +2152,7 @@ class AppTest(unittest.TestCase):
                 self.assertIsInstance(template, str)
                 assert isinstance(template, str)
                 Path(template.replace("%(ext)s", "mp4.part")).write_bytes(b"part")
-                raise target.LegacyDownloadError("legacy failed")
+                raise LegacyDownloadError("legacy failed")
 
             failed.download.side_effect = fail_download
             with self.assertRaises(target.EngineError):
@@ -2144,6 +2167,8 @@ class AppTest(unittest.TestCase):
         self.assertEqual(list(target.DOWNLOAD_PATH.iterdir()), [])
 
     def test_engine_wrappers_only_translate_library_download_errors(self) -> None:
+        from youtube_dl.utils import DownloadError as LegacyDownloadError
+
         primary = MagicMock()
         primary.__enter__.return_value = primary
         primary.extract_info.side_effect = target.YtDlpDownloadError(
@@ -2177,25 +2202,25 @@ class AppTest(unittest.TestCase):
 
         legacy = MagicMock()
         legacy.__enter__.return_value = legacy
-        legacy.extract_info.side_effect = target.LegacyDownloadError(
+        legacy.extract_info.side_effect = LegacyDownloadError(
             "legacy failed"
         )
         with (
-            patch.object(target, "LegacyYoutubeDL", return_value=legacy),
+            patch.object(target, "_legacy_client", return_value=legacy),
             self.assertRaises(target.EngineError),
         ):
             target.inspect_with_legacy(YOUTUBE_URL)
 
         legacy.extract_info.side_effect = RuntimeError("legacy bug")
         with (
-            patch.object(target, "LegacyYoutubeDL", return_value=legacy),
+            patch.object(target, "_legacy_client", return_value=legacy),
             self.assertRaisesRegex(RuntimeError, "legacy bug"),
         ):
             target.inspect_with_legacy(YOUTUBE_URL)
 
-        legacy.download.side_effect = target.LegacyDownloadError("legacy failed")
+        legacy.download.side_effect = LegacyDownloadError("legacy failed")
         with (
-            patch.object(target, "LegacyYoutubeDL", return_value=legacy),
+            patch.object(target, "_legacy_client", return_value=legacy),
             self.assertRaises(target.EngineError),
         ):
             target.download_with_legacy(
@@ -2207,7 +2232,7 @@ class AppTest(unittest.TestCase):
 
         legacy.download.side_effect = RuntimeError("legacy download bug")
         with (
-            patch.object(target, "LegacyYoutubeDL", return_value=legacy),
+            patch.object(target, "_legacy_client", return_value=legacy),
             self.assertRaisesRegex(RuntimeError, "legacy download bug"),
         ):
             target.download_with_legacy(
@@ -2710,6 +2735,25 @@ class AppTest(unittest.TestCase):
         target.cleanup_job(job_prefix)
         self.assertFalse(first.exists())
         self.assertFalse(second.exists())
+
+    def test_progress_hook_stats_each_part_once_and_ignores_neighbors(self) -> None:
+        prefix = f"yt-work-test-{'f' * 32}"
+        part = target.DOWNLOAD_PATH / f"{prefix}.mp4.part"
+        part.write_bytes(b"1234")
+        (target.DOWNLOAD_PATH / f"{prefix}.temp").mkdir()
+        (target.DOWNLOAD_PATH / f"{prefix}2.mp4.part").write_bytes(b"123456")
+
+        with patch.object(target, "MAX_MEDIA_BYTES", 4):
+            hook = target.make_progress_hook(prefix)
+            with patch("os.stat", wraps=os.stat) as observed:
+                hook({"downloaded_bytes": 6})
+            probes = [
+                call for call in observed.call_args_list if Path(call.args[0]) == part
+            ]
+            self.assertEqual(len(probes), 1)
+            part.unlink()
+            with self.assertRaises(target.MediaLimitError):
+                hook({"downloaded_bytes": 6})
 
     def test_cleanup_uses_small_and_large_ttl(self) -> None:
         small = target.DOWNLOAD_PATH / f"yt-download-small-{'a' * 32}.mp3"
