@@ -72,6 +72,7 @@ from yt_dlp.downloader import get_suitable_downloader  # noqa: E402
 from yt_dlp.downloader.dash import DashSegmentsFD  # noqa: E402
 from yt_dlp.downloader.hls import HlsFD  # noqa: E402
 from yt_dlp.downloader.http import HttpFD  # noqa: E402
+from yt_dlp.extractor import get_info_extractor  # noqa: E402
 from yt_dlp.networking._requests import RequestsRH  # noqa: E402
 from yt_dlp.networking.common import RequestDirector  # noqa: E402
 from yt_dlp.utils import (  # noqa: E402
@@ -1043,6 +1044,28 @@ def _primary_options() -> dict[str, object]:
     }
 
 
+def _check_youtube_verification(
+    link: str, error: Exception, job_prefix: str | None = None
+) -> None:
+    # File errors can include a video title containing words like "sign in".
+    reason = str(error)
+    if job_prefix:
+        reason = reason.replace(job_prefix, "")
+    if not re.search(
+        r"\b(sign in|login required|captcha challenge)\b", reason, re.IGNORECASE
+    ):
+        return
+    # Recognize video and playlist aliases without expanding fallback eligibility.
+    host = (urlsplit(link).hostname or "").rstrip(".").casefold()
+    if host in YOUTUBE_HOSTS or any(
+        get_info_extractor(key).suitable(link) for key in ("Youtube", "YoutubeTab")
+    ):
+        raise UnsupportedMediaError(
+            "YouTube requires verification this server can't complete. "
+            "For your own videos, use YouTube Studio."
+        ) from error
+
+
 def inspect_with_ytdlp(
     link: str,
     playlist_index: int | None,
@@ -1062,6 +1085,7 @@ def inspect_with_ytdlp(
         with public_network_only(), YtDlp(options) as client:
             result = client.extract_info(link, download=False)
     except YtDlpDownloadError as error:
+        _check_youtube_verification(link, error)
         raise EngineError(
             "The primary media engine could not inspect this URL."
         ) from error
@@ -1091,6 +1115,7 @@ def inspect_with_legacy(link: str) -> Mapping[str, object]:
         with public_network_only(), _legacy_client(options) as client:
             result = client.extract_info(link, download=False)
     except LegacyDownloadError as error:
+        _check_youtube_verification(link, error)
         raise EngineError(
             "The fallback media engine could not inspect this URL."
         ) from error
@@ -1375,6 +1400,7 @@ def download_with_ytdlp(
             raise
     except YtDlpDownloadError as error:
         cleanup_job(job_prefix)
+        _check_youtube_verification(link, error, job_prefix)
         if NO_FORMAT_ERROR in str(error):
             raise MediaLimitError(
                 "No downloadable format fits the media size limit."
@@ -1441,6 +1467,7 @@ def download_with_legacy(
             raise
     except LegacyDownloadError as error:
         cleanup_job(job_prefix)
+        _check_youtube_verification(link, error, job_prefix)
         raise EngineError(
             "The fallback media engine could not download this item."
         ) from error
