@@ -189,7 +189,31 @@ plus less than one scheduler interval. This is a cleanup target, not an erasure
 or uptime guarantee: an outage, stopped scheduler, filesystem error, backup, or
 host failure can delay removal. See the [usage policy](USAGE_POLICY.md).
 
-## Run locally
+## Install on a computer
+
+Get the installer from [GitHub Releases](https://github.com/Majkey25/youtube_downloader/releases).
+Use only releases you trust. The installers are unsigned.
+
+- **Windows 10 or 11, x64.** Run `Download-Media-Windows-x64.exe`. Setup
+  downloads the FFmpeg 9.1 essentials build from Gyan's GitHub release and
+  checks the archive's SHA-256. It installs for your account.
+- **Ubuntu 24.04, Linux Mint 22 or Debian 13, amd64.** Open
+  `Download-Media-Linux-amd64.deb` in your package installer. The package
+  manager installs FFmpeg. If needed, use
+  `sudo apt install ./Download-Media-Linux-amd64.deb` in its folder.
+
+Open **Download Media** from the applications menu. Keep the terminal open.
+Your browser opens a local address on 127.0.0.1. Paste an authorized URL,
+select **Analyze**, choose an output, then select **Download**. After saving,
+close the terminal or press Ctrl+C in it. Uninstall through the system's app
+manager. The app uses `~/.download-media` for temporary files.
+
+This version runs the same extraction code locally with its own Python and
+Deno. No hosted job starts or transfers to the computer automatically.
+Site restrictions and verification requests still apply. The desktop
+workflow builds both installers and tests each installation before upload.
+
+## Run from source
 
 Requirements:
 

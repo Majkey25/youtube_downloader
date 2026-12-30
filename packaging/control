@@ -1,0 +1,8 @@
+Package: download-media
+Version: 0.2.0
+Architecture: amd64
+Maintainer: Majkey25 <majkeylab@gmail.com>
+Depends: ffmpeg, ca-certificates, xdg-utils, x-terminal-emulator, libc6 (>= 2.35)
+Homepage: https://github.com/Majkey25/youtube_downloader
+Description: Prepare authorized public media in the local browser
+ Download Media starts a local server for one audio or video file at a time.
