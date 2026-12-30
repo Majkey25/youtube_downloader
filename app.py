@@ -72,6 +72,7 @@ from yt_dlp.downloader import get_suitable_downloader  # noqa: E402
 from yt_dlp.downloader.dash import DashSegmentsFD  # noqa: E402
 from yt_dlp.downloader.hls import HlsFD  # noqa: E402
 from yt_dlp.downloader.http import HttpFD  # noqa: E402
+from yt_dlp.extractor import get_info_extractor  # noqa: E402
 from yt_dlp.networking._requests import RequestsRH  # noqa: E402
 from yt_dlp.networking.common import RequestDirector  # noqa: E402
 from yt_dlp.utils import (  # noqa: E402
@@ -283,10 +284,6 @@ _HLS_CAN_DOWNLOAD = cast(HlsCapabilityChecker, HlsFD.can_download)
 YOUTUBE_HOSTS = frozenset(
     {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 )
-YOUTUBE_VERIFICATION_HOSTS = YOUTUBE_HOSTS | {
-    "youtube-nocookie.com",
-    "www.youtube-nocookie.com",
-}
 VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 SAFE_MEDIA_EXTENSIONS = frozenset(
     {
@@ -1050,16 +1047,17 @@ def _primary_options() -> dict[str, object]:
 def _check_youtube_verification(
     link: str, error: Exception, job_prefix: str | None = None
 ) -> None:
-    host = (urlsplit(link).hostname or "").rstrip(".").casefold()
-    if host not in YOUTUBE_VERIFICATION_HOSTS:
-        return
     # File errors can include a video title containing words like "sign in".
     reason = str(error)
     if job_prefix:
         reason = reason.replace(job_prefix, "")
-    if re.search(
+    if not re.search(
         r"\b(sign in|login required|captcha challenge)\b", reason, re.IGNORECASE
     ):
+        return
+    # Let yt-dlp recognize video aliases without expanding fallback eligibility.
+    host = (urlsplit(link).hostname or "").rstrip(".").casefold()
+    if host in YOUTUBE_HOSTS or get_info_extractor("Youtube").suitable(link):
         raise UnsupportedMediaError(
             "YouTube requires verification this server can't complete. "
             "For your own videos, use YouTube Studio."

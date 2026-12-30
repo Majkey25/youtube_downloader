@@ -28,7 +28,12 @@ import app as target
 import config
 
 YOUTUBE_URL = "https://youtu.be/jNQXAC9IVRw"
-YOUTUBE_EMBED = "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw"
+YOUTUBE_ALIASES = (
+    "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+    "https://www.youtubekids.com/watch?v=jNQXAC9IVRw",
+    "https://gaming.youtube.com/watch?v=jNQXAC9IVRw",
+    "https://youtube.googleapis.com/v/jNQXAC9IVRw",
+)
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PL123"
 SOUNDCLOUD_URL = "https://soundcloud.com/example/track"
 
@@ -1069,7 +1074,7 @@ class AppTest(unittest.TestCase):
         for link, reason in (
             (YOUTUBE_URL, "Sign in to confirm you’re not a bot"),
             (PLAYLIST_URL, "Sign in to confirm you're not a bot"),
-            (YOUTUBE_EMBED, "Sign in to confirm you're not a bot"),
+            *((url, "Sign in to confirm you're not a bot") for url in YOUTUBE_ALIASES),
             (YOUTUBE_URL, "YouTube is requiring a captcha challenge before playback"),
         ):
             client = MagicMock()
@@ -1141,7 +1146,7 @@ class AppTest(unittest.TestCase):
         legacy.assert_called_once_with(YOUTUBE_URL, "video", metadata, job_id)
 
     def test_youtube_verification_stops_download_and_cleans_partial_file(self) -> None:
-        for link in (YOUTUBE_URL, YOUTUBE_EMBED):
+        for link in (YOUTUBE_URL, *YOUTUBE_ALIASES):
             with self.subTest(link=link):
                 self._check_blocked_download(link)
 
@@ -1198,7 +1203,7 @@ class AppTest(unittest.TestCase):
 
         for link, playlist_index in (
             (SOUNDCLOUD_URL, None),
-            (YOUTUBE_EMBED, None),
+            *((url, None) for url in YOUTUBE_ALIASES),
             (YOUTUBE_URL, 1),
         ):
             with (
