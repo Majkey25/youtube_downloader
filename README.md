@@ -59,7 +59,7 @@ downloader.
   duration over 120 minutes is blocked in every mode.
 
 The project pins its direct primary engine requirement to
-`yt-dlp[pin]==2026.10.26` on Python 3.11 or newer. Python 3.10 uses the last
+`yt-dlp[pin]==2026.12.12` on Python 3.11 or newer. Python 3.10 uses the last
 compatible stable release, `yt-dlp[default]==2026.10.21`, with patched Brotli
 dependencies instead of that release's vulnerable `pin` extra.
 Install Deno 2.9.8 or newer on `PATH`. The upstream `pin` extra
@@ -71,6 +71,9 @@ a complete dependency lock file.
 Fallback is attempted only after a primary extractor/download failure for a
 direct, single-video YouTube URL. It is not used for playlists, other sites,
 invalid requests, unsupported output modes, or resource-limit failures.
+If YouTube asks the server to sign in or complete a CAPTCHA, inspection or
+download stops with HTTP 422. The service cannot complete the check, even for
+a public video. You can [download your own uploads from YouTube Studio](https://support.google.com/youtube/answer/56100).
 
 ## Common sources
 

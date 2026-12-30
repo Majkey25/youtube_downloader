@@ -1043,6 +1043,18 @@ def _primary_options() -> dict[str, object]:
     }
 
 
+def _check_youtube_verification(link: str, error: Exception) -> None:
+    # Both engines include YouTube's playback reason in their DownloadError.
+    host = (urlsplit(link).hostname or "").rstrip(".").casefold()
+    if host in YOUTUBE_HOSTS and re.search(
+        r"\b(sign in|login required|captcha challenge)\b", str(error), re.IGNORECASE
+    ):
+        raise UnsupportedMediaError(
+            "YouTube requires verification this server can't complete. "
+            "For your own videos, use YouTube Studio."
+        ) from error
+
+
 def inspect_with_ytdlp(
     link: str,
     playlist_index: int | None,
@@ -1062,6 +1074,7 @@ def inspect_with_ytdlp(
         with public_network_only(), YtDlp(options) as client:
             result = client.extract_info(link, download=False)
     except YtDlpDownloadError as error:
+        _check_youtube_verification(link, error)
         raise EngineError(
             "The primary media engine could not inspect this URL."
         ) from error
@@ -1091,6 +1104,7 @@ def inspect_with_legacy(link: str) -> Mapping[str, object]:
         with public_network_only(), _legacy_client(options) as client:
             result = client.extract_info(link, download=False)
     except LegacyDownloadError as error:
+        _check_youtube_verification(link, error)
         raise EngineError(
             "The fallback media engine could not inspect this URL."
         ) from error
@@ -1375,6 +1389,7 @@ def download_with_ytdlp(
             raise
     except YtDlpDownloadError as error:
         cleanup_job(job_prefix)
+        _check_youtube_verification(link, error)
         if NO_FORMAT_ERROR in str(error):
             raise MediaLimitError(
                 "No downloadable format fits the media size limit."
@@ -1441,6 +1456,7 @@ def download_with_legacy(
             raise
     except LegacyDownloadError as error:
         cleanup_job(job_prefix)
+        _check_youtube_verification(link, error)
         raise EngineError(
             "The fallback media engine could not download this item."
         ) from error

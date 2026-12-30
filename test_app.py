@@ -1064,6 +1064,85 @@ class AppTest(unittest.TestCase):
 
         run_job.assert_not_called()
 
+    def test_youtube_verification_stops_inspection_and_hides_details(self) -> None:
+        for link, reason in (
+            (YOUTUBE_URL, "Sign in to confirm you’re not a bot"),
+            (PLAYLIST_URL, "Sign in to confirm you're not a bot"),
+            (YOUTUBE_URL, "YouTube is requiring a captcha challenge before playback"),
+        ):
+            client = MagicMock()
+            client.extract_info.side_effect = target.YtDlpDownloadError(
+                f"ERROR: [youtube] jNQXAC9IVRw: {reason}. Private diagnostic."
+            )
+            with (
+                self.subTest(link=link, reason=reason),
+                patch.object(target, "YtDlp") as primary,
+                patch.object(target, "inspect_with_legacy") as legacy,
+                self.assertRaises(target.UnsupportedMediaError) as raised,
+            ):
+                primary.return_value.__enter__.return_value = client
+                target.inspect_media(link)
+            legacy.assert_not_called()
+            client.extract_info.assert_called_once_with(link, download=False)
+            with target.app.app_context():
+                response, status = target._error_response(raised.exception)
+            self.assertEqual(status, 422)
+            self.assertEqual(
+                response.get_json(),
+                {
+                    "error": "YouTube requires verification this server can't "
+                    "complete. For your own videos, use YouTube Studio.",
+                },
+            )
+
+    def test_fallback_reports_youtube_verification_after_ordinary_failure(self) -> None:
+        from youtube_dl.utils import DownloadError as LegacyDownloadError
+
+        client = MagicMock()
+        client.extract_info.side_effect = LegacyDownloadError("Please sign in")
+        with (
+            patch.object(target, "YtDlp") as primary,
+            patch.object(target, "_legacy_client") as legacy,
+            self.assertRaisesRegex(target.UnsupportedMediaError, "YouTube requires"),
+        ):
+            primary.return_value.__enter__.return_value.extract_info.side_effect = (
+                target.YtDlpDownloadError("player unavailable")
+            )
+            legacy.return_value.__enter__.return_value = client
+            target.inspect_media(YOUTUBE_URL)
+        client.extract_info.assert_called_once_with(YOUTUBE_URL, download=False)
+
+    def test_other_sites_do_not_report_youtube_verification(self) -> None:
+        with (
+            patch.object(target, "YtDlp") as primary,
+            self.assertRaises(target.EngineError),
+        ):
+            primary.return_value.__enter__.return_value.extract_info.side_effect = (
+                target.YtDlpDownloadError("Please sign in")
+            )
+            target.inspect_media(SOUNDCLOUD_URL)
+
+    def test_youtube_verification_stops_download_and_cleans_partial_file(self) -> None:
+        metadata = self.media_response()
+        job_id = "a" * 32
+        prefix = target._job_prefix(metadata, job_id)
+        partial = target.DOWNLOAD_PATH / f"{prefix}.mp4.part"
+        partial.write_bytes(b"partial")
+        client = MagicMock()
+        client.download.side_effect = target.YtDlpDownloadError(
+            "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot"
+        )
+        with (
+            patch.object(target, "YtDlp") as primary,
+            patch.object(target, "download_with_legacy") as legacy,
+            self.assertRaisesRegex(target.UnsupportedMediaError, "YouTube requires"),
+        ):
+            primary.return_value.__enter__.return_value = client
+            target.download_media(YOUTUBE_URL, "video", None, metadata, job_id)
+        legacy.assert_not_called()
+        client.download.assert_called_once_with([YOUTUBE_URL])
+        self.assertFalse(partial.exists())
+
     def test_inspection_falls_back_for_direct_youtube_only(self) -> None:
         legacy_info = self.media_info()
         legacy_info.update(
