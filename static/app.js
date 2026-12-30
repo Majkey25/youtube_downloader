@@ -110,7 +110,10 @@ const youtubeId = (url) => {
         return url.pathname.match(/^\/embed\/([\w-]+)\/?$/)?.[1];
     }
     if (!['youtube.com', 'www.youtube.com', 'music.youtube.com', 'm.youtube.com'].includes(url.hostname)) return null;
-    if (/^\/watch\/?$/.test(url.pathname)) return url.searchParams.get('v');
+    if (/^\/watch\/?$/.test(url.pathname)) {
+        const ids = url.searchParams.getAll('v');
+        return ids.length === 1 ? ids[0] : null;
+    }
     return url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)\/?$/)?.[1];
 };
 
@@ -131,7 +134,7 @@ const updatePendingSource = () => {
         pendingSource.textContent = `PENDING // ${hostname.toUpperCase()}`;
         setHidden(directOption, !directFile(url));
         const id = youtubeId(url);
-        if (id && /^[\w-]{11}$/.test(id)) {
+        if (id && /^[\w-]{11}$/.test(id) && !['videoseries', 'live_stream'].includes(id)) {
             watchVideo.href = `https://www.youtube.com/watch?v=${id}`;
             setHidden(youtubeOptions, false);
         }

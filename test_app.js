@@ -60,8 +60,15 @@ test('YouTube offers only official links alongside Analyze, including after a ve
     assert.deepEqual(calls, ['/inspect']);
     assert.match(page.statusText.textContent, /requires verification/);
     assert.equal(page.youtubeOptions.hidden, false);
-    paste(page, 'https://youtu.be.example.org/abcdefghijk');
-    assert.equal(page.youtubeOptions.hidden, true);
+    for (const url of [
+        'https://youtu.be.example.org/abcdefghijk',
+        'https://www.youtube.com/watch?v=abcdefghijk&v=12345678901',
+        'https://www.youtube.com/embed/videoseries?list=test',
+        'https://www.youtube-nocookie.com/embed/live_stream?channel=test',
+    ]) {
+        paste(page, url);
+        assert.equal(page.youtubeOptions.hidden, true, url);
+    }
 });
 
 test('the original stays in the browser and is released on a URL change', async () => {
