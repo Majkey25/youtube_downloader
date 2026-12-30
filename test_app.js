@@ -72,14 +72,18 @@ test('YouTube offers only official links alongside Analyze, including after a ve
 });
 
 test('a YouTube verification error shows local commands for exactly that video', async () => {
-    let reply = { error: "YouTube requires verification this server can't complete." };
+    const verification = { error: "YouTube requires verification this server can't complete." };
+    let reply = verification;
     const respond = async () => Response.json(reply, { status: reply.error ? 422 : 200 });
+    const submit = async (page) => {
+        page.inspectForm.dispatchEvent(new Event('submit', { cancelable: true }));
+        assert.equal(page.localHelp.hidden, true, 'A new request must close the panel');
+        await setImmediate();
+    };
     const analyze = async (page, url) => {
         paste(page, url);
-        assert.equal(page.localHelp.hidden, true);
-        page.inspectForm.dispatchEvent(new Event('submit', { cancelable: true }));
-        assert.equal(page.localHelp.hidden, true);
-        await setImmediate();
+        assert.equal(page.localHelp.hidden, true, 'A changed URL must close the panel');
+        await submit(page);
     };
     const page = loadPage(respond, 'example.test');
     const video = 'https://www.youtube.com/watch?v=abcdefghijk';
@@ -93,6 +97,8 @@ test('a YouTube verification error shows local commands for exactly that video',
         assert.equal(page.videoCommand.textContent, `yt-dlp -P "~/Downloads" -t mp4 "${target}"`);
         assert.equal(page.audioCommand.textContent, `yt-dlp -P "~/Downloads" -t mp3 "${target}"`);
     }
+    await submit(page);
+    assert.equal(page.localHelp.hidden, false);
     const local = loadPage(respond, '127.0.0.1');
     await analyze(local, video);
     assert.equal(local.localHelp.hidden, true, 'The installed app must not advertise itself');
@@ -102,6 +108,10 @@ test('a YouTube verification error shows local commands for exactly that video',
     reply = media;
     await analyze(page, video);
     assert.equal(page.localHelp.hidden, true);
+    reply = verification;
+    page.outputButtons.children[0].dispatchEvent(new Event('click'));
+    await setImmediate();
+    assert.equal(page.localHelp.hidden, false, 'A failed download must show the panel too');
 });
 
 test('the original stays in the browser and is released on a URL change', async () => {
