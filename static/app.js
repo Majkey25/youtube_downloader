@@ -11,6 +11,9 @@ const pendingSource = document.getElementById('pendingSource');
 const statusRegion = document.getElementById('statusRegion');
 const statusText = document.getElementById('statusText');
 const statusAnnouncer = document.getElementById('statusAnnouncer');
+const localHelp = document.getElementById('localHelp');
+const videoCommand = document.getElementById('videoCommand');
+const audioCommand = document.getElementById('audioCommand');
 const inspectionPanel = document.getElementById('inspectionPanel');
 const detectedSource = document.getElementById('detectedSource');
 const mediaTitle = document.getElementById('mediaTitle');
@@ -31,6 +34,7 @@ const normalizedBase = typeof configuredApiBase === 'string'
     ? configuredApiBase.trim().replace(/\/+$/, '')
     : '';
 const backendIsMissing = location.hostname.endsWith('github.io') && !normalizedBase;
+const runsLocally = ['127.0.0.1', 'localhost'].includes(location.hostname);
 const directHosts = new Set([
     'upload.wikimedia.org', 'interactive-examples.mdn.mozilla.net',
     'cdn.jsdelivr.net', 'raw.githubusercontent.com',
@@ -81,6 +85,7 @@ const setStatus = (message, tone = 'idle') => {
 
 const setBusy = (busy, message = '') => {
     state.request = busy ? new AbortController() : null;
+    if (busy) setHidden(localHelp, true);
     linkInput.disabled = busy;
     analyzeButton.disabled = !busy && backendIsMissing;
     directButton.disabled = busy;
@@ -117,7 +122,15 @@ const youtubeId = (url) => {
     return url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)\/?$/)?.[1];
 };
 
+const watchUrl = (url) => {
+    const id = youtubeId(url);
+    return id && /^[\w-]{11}$/.test(id) && !['videoseries', 'live_stream'].includes(id)
+        ? `https://www.youtube.com/watch?v=${id}`
+        : null;
+};
+
 const updatePendingSource = () => {
+    setHidden(localHelp, true);
     setHidden(directOption, true);
     setHidden(youtubeOptions, true);
     const value = linkInput.value.trim();
@@ -133,9 +146,9 @@ const updatePendingSource = () => {
         }
         pendingSource.textContent = `PENDING // ${hostname.toUpperCase()}`;
         setHidden(directOption, !directFile(url));
-        const id = youtubeId(url);
-        if (id && /^[\w-]{11}$/.test(id) && !['videoseries', 'live_stream'].includes(id)) {
-            watchVideo.href = `https://www.youtube.com/watch?v=${id}`;
+        const video = watchUrl(url);
+        if (video) {
+            watchVideo.href = video;
             setHidden(youtubeOptions, false);
         }
     } catch {
@@ -201,6 +214,15 @@ const requestJson = async (path, body) => {
     return payload;
 };
 
+const showLocalHelp = () => {
+    const url = new URL(state.url);
+    // Only a rebuilt single-video URL is safe to paste into a shell. A list may mean another video.
+    const video = (!url.searchParams.has('list') && watchUrl(url)) || 'PASTE_VIDEO_LINK_HERE';
+    videoCommand.textContent = `yt-dlp -P "~/Downloads" -t mp4 "${video}"`;
+    audioCommand.textContent = `yt-dlp -P "~/Downloads" -t mp3 "${video}"`;
+    setHidden(localHelp, false);
+};
+
 const showRequestError = (error, fallback) => {
     if (state.request.signal.aborted) {
         setStatus('STOPPED WAITING // The server may still be working. Try again later.');
@@ -208,6 +230,7 @@ const showRequestError = (error, fallback) => {
     }
     const message = error instanceof Error ? error.message : fallback;
     setStatus(`ERROR // ${message}`, 'error');
+    if (!runsLocally && message.startsWith('YouTube requires verification')) showLocalHelp();
 };
 
 const formatDuration = (seconds) => {

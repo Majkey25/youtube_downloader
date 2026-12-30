@@ -290,6 +290,46 @@ input:disabled {
     }
 }
 
+.local-help {
+    display: grid;
+    gap: 12px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    font-size: 15px;
+    line-height: 1.45;
+    animation: reveal 120ms ease both;
+}
+
+.local-help h2,
+.local-help p {
+    margin: 0;
+}
+
+.local-help h2 {
+    font-size: 18px;
+}
+
+.local-help a {
+    font-weight: 700;
+    text-underline-offset: 3px;
+}
+
+.local-help code {
+    padding: 10px 12px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: "Courier New", Courier, monospace;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    -webkit-user-select: all;
+    user-select: all;
+}
+
+.local-help code::selection {
+    background: var(--paper);
+    color: var(--ink);
+}
+
 .inspection {
     border: 1px solid var(--line);
     animation: reveal 120ms ease both;

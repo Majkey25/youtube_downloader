@@ -15,13 +15,13 @@ class Element extends EventTarget {
     append(child) { this.children.push(child); }
 }
 
-const loadPage = (fetch) => {
+const loadPage = (fetch, hostname = 'localhost') => {
     const elements = {};
     const getElementById = (id) => elements[id] ??= new Element();
     runInNewContext(readFileSync(require.resolve('./static/app.js'), 'utf8'), {
         document: { getElementById, createElement: () => new Element() },
         window: new EventTarget(),
-        location: { hostname: 'localhost' },
+        location: { hostname },
         matchMedia: () => ({ matches: true }),
         Option: Element, AbortController, Blob, FormData, URL, clearInterval, fetch,
     });
@@ -69,6 +69,39 @@ test('YouTube offers only official links alongside Analyze, including after a ve
         paste(page, url);
         assert.equal(page.youtubeOptions.hidden, true, url);
     }
+});
+
+test('a YouTube verification error shows local commands for exactly that video', async () => {
+    let reply = { error: "YouTube requires verification this server can't complete." };
+    const respond = async () => Response.json(reply, { status: reply.error ? 422 : 200 });
+    const analyze = async (page, url) => {
+        paste(page, url);
+        assert.equal(page.localHelp.hidden, true);
+        page.inspectForm.dispatchEvent(new Event('submit', { cancelable: true }));
+        assert.equal(page.localHelp.hidden, true);
+        await setImmediate();
+    };
+    const page = loadPage(respond, 'example.test');
+    const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+    for (const [url, target] of [
+        ['https://youtu.be/abcdefghijk?si=$(calc)', video],
+        [`${video}&list=test`, 'PASTE_VIDEO_LINK_HERE'],
+        ['https://www.youtube.com/playlist?list=$(calc)', 'PASTE_VIDEO_LINK_HERE'],
+    ]) {
+        await analyze(page, url);
+        assert.equal(page.localHelp.hidden, false);
+        assert.equal(page.videoCommand.textContent, `yt-dlp -P "~/Downloads" -t mp4 "${target}"`);
+        assert.equal(page.audioCommand.textContent, `yt-dlp -P "~/Downloads" -t mp3 "${target}"`);
+    }
+    const local = loadPage(respond, '127.0.0.1');
+    await analyze(local, video);
+    assert.equal(local.localHelp.hidden, true, 'The installed app must not advertise itself');
+    reply = { error: 'Busy' };
+    await analyze(page, video);
+    assert.equal(page.localHelp.hidden, true);
+    reply = media;
+    await analyze(page, video);
+    assert.equal(page.localHelp.hidden, true);
 });
 
 test('the original stays in the browser and is released on a URL change', async () => {
