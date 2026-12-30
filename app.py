@@ -1055,9 +1055,11 @@ def _check_youtube_verification(
         r"\b(sign in|login required|captcha challenge)\b", reason, re.IGNORECASE
     ):
         return
-    # Let yt-dlp recognize video aliases without expanding fallback eligibility.
+    # Recognize video and playlist aliases without expanding fallback eligibility.
     host = (urlsplit(link).hostname or "").rstrip(".").casefold()
-    if host in YOUTUBE_HOSTS or get_info_extractor("Youtube").suitable(link):
+    if host in YOUTUBE_HOSTS or any(
+        get_info_extractor(key).suitable(link) for key in ("Youtube", "YoutubeTab")
+    ):
         raise UnsupportedMediaError(
             "YouTube requires verification this server can't complete. "
             "For your own videos, use YouTube Studio."

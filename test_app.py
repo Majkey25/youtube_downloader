@@ -32,6 +32,7 @@ YOUTUBE_ALIASES = (
     "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
     "https://www.youtubekids.com/watch?v=jNQXAC9IVRw",
     "https://gaming.youtube.com/watch?v=jNQXAC9IVRw",
+    "https://gaming.youtube.com/watch?v=jNQXAC9IVRw&list=PL123",
     "https://youtube.googleapis.com/v/jNQXAC9IVRw",
 )
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PL123"
