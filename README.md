@@ -41,8 +41,9 @@ If the form loads but inspection fails, check the API address in [the client con
 HTTPS audio or video link, **Get original file** can instead read up to
 216 MiB in the browser. The source must allow cross-origin reads and serve
 the matching media type without redirects, credentials or URL parameters.
-This option supports upload.wikimedia.org, archive.org, media.w3.org,
-interactive-examples.mdn.mozilla.net, videos.pexels.com and raw.githubusercontent.com.
+This option supports upload.wikimedia.org, interactive-examples.mdn.mozilla.net,
+cdn.jsdelivr.net and raw.githubusercontent.com. Files served as generic binary
+data are rejected.
 It preserves the original bytes and does not send the link to the backend.
 Select **Download** to save the file before changing the URL or closing the tab.
 
@@ -209,7 +210,9 @@ close the terminal or press Ctrl+C in it. Uninstall through the system's app
 manager. The app uses `~/.download-media` for temporary files.
 
 This version runs the same extraction code locally with its own Python and
-Deno. No hosted job starts or transfers to the computer automatically.
+Deno. Install a new release to update them. The local app defaults to 60
+operations per hour and a 512 MiB Linux worker limit. The hosted service keeps
+its own limits. No hosted job starts or transfers to the computer automatically.
 Site restrictions and verification requests still apply. The desktop
 workflow builds both installers and tests each installation before upload.
 

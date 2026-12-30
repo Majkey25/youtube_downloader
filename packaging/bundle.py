@@ -43,6 +43,7 @@ subprocess.run(
         "-r",
         str(ROOT / "requirements.txt"),
         "deno==2.9.8",
+        *(["pywin32==312"] if os.name == "nt" else []),
     ],
     check=True,
 )

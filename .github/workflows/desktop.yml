@@ -66,7 +66,7 @@ jobs:
             Get-Content -LiteralPath "$env:RUNNER_TEMP\setup.log" -Tail 18
             throw
           }
-          python packaging/smoke.py "$app"
+          & "$app\runtime\python.exe" -EsB packaging/smoke.py "$app"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Invoke-SilentSetup "$app\unins000.exe" ''
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

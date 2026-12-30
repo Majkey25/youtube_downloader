@@ -46,7 +46,9 @@ test('YouTube offers only official links alongside Analyze, including after a ve
         calls.push(path);
         return Response.json({ error: 'YouTube requires verification.' }, { status: 422 });
     });
-    for (const url of ['https://youtu.be/abcdefghijk?si=test', 'https://www.youtube.com/shorts/abcdefghijk']) {
+    for (const url of ['https://youtu.be/abcdefghijk?si=test', 'https://www.youtube.com/shorts/abcdefghijk',
+        'https://youtu.be/abcdefghijk/', 'https://youtube.com/watch/?v=abcdefghijk',
+        'https://www.youtube-nocookie.com/embed/abcdefghijk']) {
         paste(page, url);
         assert.equal(page.watchVideo.href, 'https://www.youtube.com/watch?v=abcdefghijk');
         assert.equal(page.youtubeOptions.hidden, false);
@@ -65,15 +67,16 @@ test('YouTube offers only official links alongside Analyze, including after a ve
 test('the original stays in the browser and is released on a URL change', async () => {
     const calls = [];
     const page = loadPage(async (path, options) => {
-        calls.push([path, options.credentials, options.referrerPolicy, options.redirect, options.mode]);
+        calls.push([path, options.credentials, options.referrerPolicy, options.redirect, options.mode, options.cache]);
         return new Response('test bytes', { headers: type });
     });
-    paste(page, direct);
+    const urlWithAccent = direct.replace('clip', 'P%C5%99%C3%ADklad');
+    paste(page, urlWithAccent);
     assert.equal(page.directOption.hidden, false);
     assert.deepEqual(calls, []);
     await getOriginal(page);
-    assert.deepEqual(calls, [[direct, 'omit', 'no-referrer', 'error', 'cors']]);
-    assert.equal(page.downloadAnchor.download, 'clip.mp4');
+    assert.deepEqual(calls, [[urlWithAccent, 'omit', 'no-referrer', 'error', 'cors', 'no-store']]);
+    assert.equal(page.downloadAnchor.download, 'Příklad.mp4');
     const url = page.downloadAnchor.href;
     assert.equal(await (await fetch(url)).text(), 'test bytes');
     page.downloadAnchor.dispatchEvent(new Event('click'));

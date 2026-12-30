@@ -32,13 +32,13 @@ const normalizedBase = typeof configuredApiBase === 'string'
     : '';
 const backendIsMissing = location.hostname.endsWith('github.io') && !normalizedBase;
 const directHosts = new Set([
-    'upload.wikimedia.org', 'archive.org', 'media.w3.org', 'interactive-examples.mdn.mozilla.net',
-    'videos.pexels.com', 'raw.githubusercontent.com',
+    'upload.wikimedia.org', 'interactive-examples.mdn.mozilla.net',
+    'cdn.jsdelivr.net', 'raw.githubusercontent.com',
 ]);
 const mediaTypes = new Map([
     ['mp4', ['video/mp4']], ['webm', ['video/webm', 'audio/webm']], ['mov', ['video/quicktime']],
     ['ogv', ['video/ogg', 'application/ogg']], ['ogg', ['audio/ogg', 'video/ogg', 'application/ogg']],
-    ['mp3', ['audio/mpeg']], ['wav', ['audio/wav', 'audio/x-wav']], ['flac', ['audio/flac']],
+    ['mp3', ['audio/mpeg']], ['wav', ['audio/wav', 'audio/x-wav']], ['flac', ['audio/flac', 'audio/x-flac']],
     ['m4a', ['audio/mp4', 'audio/x-m4a']], ['opus', ['audio/ogg', 'audio/opus']],
 ]);
 const maxFileBytes = 216 * 1024 * 1024;
@@ -105,9 +105,12 @@ const directFile = (url) => {
 
 const youtubeId = (url) => {
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return null;
-    if (url.hostname === 'youtu.be') return url.pathname.slice(1);
+    if (url.hostname === 'youtu.be') return url.pathname.slice(1).replace(/\/$/, '');
+    if (['www.youtube-nocookie.com', 'youtube-nocookie.com'].includes(url.hostname)) {
+        return url.pathname.match(/^\/embed\/([\w-]+)\/?$/)?.[1];
+    }
     if (!['youtube.com', 'www.youtube.com', 'music.youtube.com', 'm.youtube.com'].includes(url.hostname)) return null;
-    if (url.pathname === '/watch') return url.searchParams.get('v');
+    if (/^\/watch\/?$/.test(url.pathname)) return url.searchParams.get('v');
     return url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)\/?$/)?.[1];
 };
 
@@ -253,7 +256,7 @@ const clearInspection = () => {
 
 const loadOriginal = async ({ url, extension }, signal) => {
     const response = await fetch(url.href, {
-        signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', mode: 'cors',
+        signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', mode: 'cors', cache: 'no-store',
     });
     const type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (response.status !== 200 || !response.body || !mediaTypes.get(extension).includes(type)) {
@@ -289,7 +292,13 @@ directButton.addEventListener('click', async () => {
         clearInspection();
         state.url = value;
         originalUrl = localUrl;
-        const name = file.filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120);
+        let name = file.filename;
+        try {
+            name = decodeURIComponent(name);
+        } catch {
+            // Some paths contain a literal percent sign.
+        }
+        name = name.replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '_').slice(-120);
         showFacts({ source: file.url.hostname, title: name, engine: 'browser', duration_seconds: null });
         downloadAnchor.href = localUrl;
         downloadAnchor.download = name;

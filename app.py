@@ -2435,8 +2435,8 @@ def add_response_headers(response: Response) -> Response:
         "default-src 'self'; script-src 'self'; style-src 'self'; "
         "img-src 'self' data:; "
         "connect-src 'self' https://majkey25-ytdl.alwaysdata.net "
-        "https://upload.wikimedia.org https://archive.org https://media.w3.org "
-        "https://interactive-examples.mdn.mozilla.net https://videos.pexels.com "
+        "https://upload.wikimedia.org "
+        "https://interactive-examples.mdn.mozilla.net https://cdn.jsdelivr.net "
         "https://raw.githubusercontent.com; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     )
