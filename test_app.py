@@ -28,6 +28,7 @@ import app as target
 import config
 
 YOUTUBE_URL = "https://youtu.be/jNQXAC9IVRw"
+YOUTUBE_EMBED = "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw"
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PL123"
 SOUNDCLOUD_URL = "https://soundcloud.com/example/track"
 
@@ -1068,32 +1069,33 @@ class AppTest(unittest.TestCase):
         for link, reason in (
             (YOUTUBE_URL, "Sign in to confirm you’re not a bot"),
             (PLAYLIST_URL, "Sign in to confirm you're not a bot"),
+            (YOUTUBE_EMBED, "Sign in to confirm you're not a bot"),
             (YOUTUBE_URL, "YouTube is requiring a captcha challenge before playback"),
         ):
             client = MagicMock()
             client.extract_info.side_effect = target.YtDlpDownloadError(
                 f"ERROR: [youtube] jNQXAC9IVRw: {reason}. Private diagnostic."
             )
-            with (
-                self.subTest(link=link, reason=reason),
-                patch.object(target, "YtDlp") as primary,
-                patch.object(target, "inspect_with_legacy") as legacy,
-                self.assertRaises(target.UnsupportedMediaError) as raised,
-            ):
-                primary.return_value.__enter__.return_value = client
-                target.inspect_media(link)
-            legacy.assert_not_called()
-            client.extract_info.assert_called_once_with(link, download=False)
-            with target.app.app_context():
-                response, status = target._error_response(raised.exception)
-            self.assertEqual(status, 422)
-            self.assertEqual(
-                response.get_json(),
-                {
-                    "error": "YouTube requires verification this server can't "
-                    "complete. For your own videos, use YouTube Studio.",
-                },
-            )
+            with self.subTest(link=link, reason=reason):
+                with (
+                    patch.object(target, "YtDlp") as primary,
+                    patch.object(target, "inspect_with_legacy") as legacy,
+                    self.assertRaises(target.UnsupportedMediaError) as raised,
+                ):
+                    primary.return_value.__enter__.return_value = client
+                    target.inspect_media(link)
+                legacy.assert_not_called()
+                client.extract_info.assert_called_once_with(link, download=False)
+                with target.app.app_context():
+                    response, status = target._error_response(raised.exception)
+                self.assertEqual(status, 422)
+                self.assertEqual(
+                    response.get_json(),
+                    {
+                        "error": "YouTube requires verification this server can't "
+                        "complete. For your own videos, use YouTube Studio.",
+                    },
+                )
 
     def test_fallback_reports_youtube_verification_after_ordinary_failure(self) -> None:
         from youtube_dl.utils import DownloadError as LegacyDownloadError
@@ -1122,7 +1124,28 @@ class AppTest(unittest.TestCase):
             )
             target.inspect_media(SOUNDCLOUD_URL)
 
+    def test_sign_in_in_filename_preserves_download_fallback(self) -> None:
+        metadata = self.media_response()
+        metadata["title"] = "How to sign in to Gmail"
+        job_id = "a" * 32
+        prefix = target._job_prefix(metadata, job_id)
+        with (
+            patch.object(target, "YtDlp") as primary,
+            patch.object(target, "download_with_legacy") as legacy,
+        ):
+            client = primary.return_value.__enter__.return_value
+            client.download.side_effect = target.YtDlpDownloadError(
+                f"unable to open for writing: '/downloads/{prefix}.mp4.part'"
+            )
+            target.download_media(YOUTUBE_URL, "video", None, metadata, job_id)
+        legacy.assert_called_once_with(YOUTUBE_URL, "video", metadata, job_id)
+
     def test_youtube_verification_stops_download_and_cleans_partial_file(self) -> None:
+        for link in (YOUTUBE_URL, YOUTUBE_EMBED):
+            with self.subTest(link=link):
+                self._check_blocked_download(link)
+
+    def _check_blocked_download(self, link: str) -> None:
         metadata = self.media_response()
         job_id = "a" * 32
         prefix = target._job_prefix(metadata, job_id)
@@ -1138,9 +1161,9 @@ class AppTest(unittest.TestCase):
             self.assertRaisesRegex(target.UnsupportedMediaError, "YouTube requires"),
         ):
             primary.return_value.__enter__.return_value = client
-            target.download_media(YOUTUBE_URL, "video", None, metadata, job_id)
+            target.download_media(link, "video", None, metadata, job_id)
         legacy.assert_not_called()
-        client.download.assert_called_once_with([YOUTUBE_URL])
+        client.download.assert_called_once_with([link])
         self.assertFalse(partial.exists())
 
     def test_inspection_falls_back_for_direct_youtube_only(self) -> None:
@@ -1173,7 +1196,11 @@ class AppTest(unittest.TestCase):
         legacy.assert_called_once_with(YOUTUBE_URL)
         self.assertEqual(response["engine"], "youtube-dl fallback")
 
-        for link, playlist_index in ((SOUNDCLOUD_URL, None), (YOUTUBE_URL, 1)):
+        for link, playlist_index in (
+            (SOUNDCLOUD_URL, None),
+            (YOUTUBE_EMBED, None),
+            (YOUTUBE_URL, 1),
+        ):
             with (
                 self.subTest(link=link, playlist_index=playlist_index),
                 patch.object(

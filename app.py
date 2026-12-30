@@ -283,6 +283,10 @@ _HLS_CAN_DOWNLOAD = cast(HlsCapabilityChecker, HlsFD.can_download)
 YOUTUBE_HOSTS = frozenset(
     {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 )
+YOUTUBE_VERIFICATION_HOSTS = YOUTUBE_HOSTS | {
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
 VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 SAFE_MEDIA_EXTENSIONS = frozenset(
     {
@@ -1043,11 +1047,18 @@ def _primary_options() -> dict[str, object]:
     }
 
 
-def _check_youtube_verification(link: str, error: Exception) -> None:
-    # Both engines include YouTube's playback reason in their DownloadError.
+def _check_youtube_verification(
+    link: str, error: Exception, job_prefix: str | None = None
+) -> None:
     host = (urlsplit(link).hostname or "").rstrip(".").casefold()
-    if host in YOUTUBE_HOSTS and re.search(
-        r"\b(sign in|login required|captcha challenge)\b", str(error), re.IGNORECASE
+    if host not in YOUTUBE_VERIFICATION_HOSTS:
+        return
+    # File errors can include a video title containing words like "sign in".
+    reason = str(error)
+    if job_prefix:
+        reason = reason.replace(job_prefix, "")
+    if re.search(
+        r"\b(sign in|login required|captcha challenge)\b", reason, re.IGNORECASE
     ):
         raise UnsupportedMediaError(
             "YouTube requires verification this server can't complete. "
@@ -1389,7 +1400,7 @@ def download_with_ytdlp(
             raise
     except YtDlpDownloadError as error:
         cleanup_job(job_prefix)
-        _check_youtube_verification(link, error)
+        _check_youtube_verification(link, error, job_prefix)
         if NO_FORMAT_ERROR in str(error):
             raise MediaLimitError(
                 "No downloadable format fits the media size limit."
@@ -1456,7 +1467,7 @@ def download_with_legacy(
             raise
     except LegacyDownloadError as error:
         cleanup_job(job_prefix)
-        _check_youtube_verification(link, error)
+        _check_youtube_verification(link, error, job_prefix)
         raise EngineError(
             "The fallback media engine could not download this item."
         ) from error
