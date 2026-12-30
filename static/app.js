@@ -3,6 +3,10 @@ const state = { url: '', playlist: null, playlistIndex: null, file: null, reques
 const form = document.getElementById('inspectForm');
 const linkInput = document.getElementById('mediaUrl');
 const analyzeButton = document.getElementById('analyzeButton');
+const directOption = document.getElementById('directOption');
+const directButton = document.getElementById('directButton');
+const youtubeOptions = document.getElementById('youtubeOptions');
+const watchVideo = document.getElementById('watchVideo');
 const pendingSource = document.getElementById('pendingSource');
 const statusRegion = document.getElementById('statusRegion');
 const statusText = document.getElementById('statusText');
@@ -27,6 +31,18 @@ const normalizedBase = typeof configuredApiBase === 'string'
     ? configuredApiBase.trim().replace(/\/+$/, '')
     : '';
 const backendIsMissing = location.hostname.endsWith('github.io') && !normalizedBase;
+const directHosts = new Set([
+    'upload.wikimedia.org', 'interactive-examples.mdn.mozilla.net',
+    'cdn.jsdelivr.net', 'raw.githubusercontent.com',
+]);
+const mediaTypes = new Map([
+    ['mp4', ['video/mp4']], ['webm', ['video/webm', 'audio/webm']], ['mov', ['video/quicktime']],
+    ['ogv', ['video/ogg', 'application/ogg']], ['ogg', ['audio/ogg', 'video/ogg', 'application/ogg']],
+    ['mp3', ['audio/mpeg']], ['wav', ['audio/wav', 'audio/x-wav']], ['flac', ['audio/flac', 'audio/x-flac']],
+    ['m4a', ['audio/mp4', 'audio/x-m4a']], ['opus', ['audio/ogg', 'audio/opus']],
+]);
+const maxFileBytes = 216 * 1024 * 1024;
+let originalUrl = null;
 
 const buildUrl = (path) => {
     const cleanPath = path.replace(/^\/+/, '');
@@ -66,7 +82,8 @@ const setStatus = (message, tone = 'idle') => {
 const setBusy = (busy, message = '') => {
     state.request = busy ? new AbortController() : null;
     linkInput.disabled = busy;
-    analyzeButton.disabled = backendIsMissing;
+    analyzeButton.disabled = !busy && backendIsMissing;
+    directButton.disabled = busy;
     analyzeButton.textContent = busy ? 'Stop waiting' : 'Analyze';
     playlistSelect.disabled = busy;
     outputButtons.querySelectorAll('button').forEach((button) => {
@@ -77,18 +94,50 @@ const setBusy = (busy, message = '') => {
     }
 };
 
+const directFile = (url) => {
+    if (url.protocol !== 'https:' || !directHosts.has(url.hostname) || url.port
+        || url.username || url.password || url.search || url.hash) return null;
+    const filename = url.pathname.split('/').pop();
+    const extension = filename.split('.').pop().toLowerCase();
+    if (!filename.includes('.') || !mediaTypes.has(extension)) return null;
+    return { url, extension, filename };
+};
+
+const youtubeId = (url) => {
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return null;
+    if (url.hostname === 'youtu.be') return url.pathname.slice(1).replace(/\/$/, '');
+    if (['www.youtube-nocookie.com', 'youtube-nocookie.com'].includes(url.hostname)) {
+        return url.pathname.match(/^\/embed\/([\w-]+)\/?$/)?.[1];
+    }
+    if (!['youtube.com', 'www.youtube.com', 'music.youtube.com', 'm.youtube.com'].includes(url.hostname)) return null;
+    if (/^\/watch\/?$/.test(url.pathname)) {
+        const ids = url.searchParams.getAll('v');
+        return ids.length === 1 ? ids[0] : null;
+    }
+    return url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)\/?$/)?.[1];
+};
+
 const updatePendingSource = () => {
+    setHidden(directOption, true);
+    setHidden(youtubeOptions, true);
     const value = linkInput.value.trim();
     if (!value) {
         pendingSource.textContent = 'WAITING FOR LINK';
         return;
     }
     try {
-        const hostname = new URL(value).hostname;
+        const url = new URL(value);
+        const hostname = url.hostname;
         if (!hostname) {
             throw new TypeError('URL has no hostname');
         }
         pendingSource.textContent = `PENDING // ${hostname.toUpperCase()}`;
+        setHidden(directOption, !directFile(url));
+        const id = youtubeId(url);
+        if (id && /^[\w-]{11}$/.test(id) && !['videoseries', 'live_stream'].includes(id)) {
+            watchVideo.href = `https://www.youtube.com/watch?v=${id}`;
+            setHidden(youtubeOptions, false);
+        }
     } catch {
         pendingSource.textContent = 'PENDING // INVALID URL';
     }
@@ -190,6 +239,11 @@ const showPlaylistFacts = (payload) => {
 };
 
 const clearInspection = () => {
+    if (originalUrl) {
+        URL.revokeObjectURL(originalUrl);
+        originalUrl = null;
+        downloadAnchor.removeAttribute('href');
+    }
     replaceFile(null);
     state.playlist = null;
     setHidden(inspectionPanel, true);
@@ -202,6 +256,71 @@ const clearInspection = () => {
     placeholder.selected = true;
     playlistSelect.replaceChildren(placeholder);
 };
+
+const loadOriginal = async ({ url, extension }, signal) => {
+    const response = await fetch(url.href, {
+        signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', mode: 'cors', cache: 'no-store',
+    });
+    const type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (response.status !== 200 || !response.body || !mediaTypes.get(extension).includes(type)) {
+        throw new Error('The source did not return the expected media file.');
+    }
+    const tooLarge = 'This file exceeds the 216 MiB browser limit.';
+    if (Number(response.headers.get('Content-Length')) > maxFileBytes) throw new Error(tooLarge);
+    const reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxFileBytes) throw new Error(tooLarge);
+        chunks.push(value);
+    }
+    if (!size) throw new Error('The source returned an empty file.');
+    return new Blob(chunks, { type });
+};
+
+directButton.addEventListener('click', async () => {
+    if (state.request || !form.reportValidity()) return;
+    const value = linkInput.value.trim();
+    const file = directFile(new URL(value));
+    if (!file) return;
+    setBusy(true, 'LOADING ORIGINAL // Keep this tab open.');
+    analyzeButton.textContent = 'Cancel';
+    try {
+        const blob = await loadOriginal(file, state.request.signal);
+        state.request.signal.throwIfAborted();
+        const localUrl = URL.createObjectURL(blob);
+        clearInspection();
+        state.url = value;
+        originalUrl = localUrl;
+        let name = file.filename;
+        try {
+            name = decodeURIComponent(name);
+        } catch {
+            // Some paths contain a literal percent sign.
+        }
+        name = name.replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '_').slice(-120);
+        showFacts({ source: file.url.hostname, title: name, engine: 'browser', duration_seconds: null });
+        downloadAnchor.href = localUrl;
+        downloadAnchor.download = name;
+        downloadAnchor.textContent = `Download .${file.extension.toUpperCase()}`;
+        readyMeta.textContent = `ORIGINAL // ${Math.ceil(blob.size / 1024)} KiB`;
+        setHidden(readyBlock, false);
+        setStatus('READY // Save the original file from this tab.', 'ready');
+    } catch (error) {
+        if (state.request.signal.aborted) {
+            setStatus('CANCELED // Browser download stopped.');
+        } else {
+            state.request.abort();
+            const reason = error instanceof TypeError ? 'Your browser could not read this source.' : error.message;
+            setStatus(`ERROR // ${reason}`, 'error');
+        }
+    } finally {
+        setBusy(false);
+    }
+});
 
 const showReadyFile = (payload) => {
     const file = payload?.file;

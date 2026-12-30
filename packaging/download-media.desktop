@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Download Media
+Comment=Save an authorized audio or video file
+Exec=/opt/download-media/runtime/bin/python3.13 -EsB /opt/download-media/desktop.py
+Icon=/opt/download-media/static/logo/icon.svg
+Terminal=true
+Categories=AudioVideo;Network;

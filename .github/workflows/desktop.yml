@@ -1,0 +1,78 @@
+name: Desktop installers
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.5'
+          enable-cache: false
+      - name: Test browser controls
+        run: node --test test_app.js
+      - name: Build, install and test the Debian package
+        if: runner.os == 'Linux'
+        run: |
+          python3 packaging/bundle.py package/opt/download-media
+          install -Dm644 packaging/control package/DEBIAN/control
+          install -Dm644 packaging/download-media.desktop package/usr/share/applications/download-media.desktop
+          mkdir dist
+          dpkg-deb --build --root-owner-group -Zxz -z3 package dist/Download-Media-Linux-amd64.deb
+          printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
+          sudo apt-get -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update
+          sudo apt-get install -y --no-install-recommends ./dist/Download-Media-Linux-amd64.deb desktop-file-utils
+          desktop-file-validate /usr/share/applications/download-media.desktop
+          python3 packaging/smoke.py /opt/download-media
+          sudo apt-get remove -y download-media
+      - name: Build, install and test the Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python packaging/bundle.py bundle
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = "$env:RUNNER_TEMP\inno.exe"
+          $compiler = "$env:RUNNER_TEMP\iscc"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Unexpected Inno Setup checksum'
+          }
+          function Invoke-SilentSetup($Path, $Options) {
+            $proc = Start-Process -FilePath $Path -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER $Options" -Wait -WindowStyle Hidden -PassThru
+            if ($proc.ExitCode) { throw "Setup failed with exit code $($proc.ExitCode)" }
+          }
+          Invoke-SilentSetup $setup "/DIR=`"$compiler`""
+          & "$compiler\ISCC.exe" /Qp packaging\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = "$env:RUNNER_TEMP\Download Media"
+          try {
+            Invoke-SilentSetup 'dist\Download-Media-Windows-x64.exe' "/DIR=`"$app`" /LOG=`"$env:RUNNER_TEMP\setup.log`""
+          } catch {
+            Get-Content -LiteralPath "$env:RUNNER_TEMP\setup.log" -Tail 18
+            throw
+          }
+          & "$app\runtime\python.exe" -EsB packaging/smoke.py "$app"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-SilentSetup "$app\unins000.exe" ''
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Download-Media-${{ runner.os }}
+          path: dist/Download-Media-*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

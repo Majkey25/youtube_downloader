@@ -37,9 +37,15 @@ If the form loads but inspection fails, check the API address in [the client con
 | Static HTML/CSS/JavaScript | GitHub Pages | Link input, source display, playlist selection, and output controls |
 | Flask API + FFmpeg | alwaysdata | Metadata inspection, extraction, conversion, temporary file delivery, and cleanup |
 
-GitHub Pages cannot run Python, `yt-dlp`, or FFmpeg. The Pages site therefore
-calls the separately hosted backend over HTTPS; it is not a client-side media
-downloader.
+**Analyze** uses the backend for extraction and conversion. For a direct
+HTTPS audio or video link, **Get original file** can instead read up to
+216 MiB in the browser. The source must allow cross-origin reads and serve
+the matching media type without redirects, credentials or URL parameters.
+This option supports upload.wikimedia.org, interactive-examples.mdn.mozilla.net,
+cdn.jsdelivr.net and raw.githubusercontent.com. Files served as generic binary
+data are rejected.
+It preserves the original bytes and does not send the link to the backend.
+Select **Download** to save the file before changing the URL or closing the tab.
 
 ## What it does
 
@@ -56,7 +62,7 @@ downloader.
 - Allows video with unknown duration under the byte, storage, and server-time
   limits. When the source omits the duration for audio, the server measures
   the downloaded file locally before converting to MP3. Media with a known
-  duration over 120 minutes is blocked in every mode.
+  duration over 120 minutes is blocked in every backend mode.
 
 The project pins its direct primary engine requirement to
 `yt-dlp[pin]==2026.12.12` on Python 3.11 or newer. Python 3.10 uses the last
@@ -74,6 +80,8 @@ invalid requests, unsupported output modes, or resource-limit failures.
 If YouTube asks the server to sign in or complete a CAPTCHA, inspection or
 download stops with HTTP 422. The service cannot complete the check, even for
 a public video. You can [download your own uploads from YouTube Studio](https://support.google.com/youtube/answer/56100).
+For eligible videos, [YouTube Premium offline playback](https://support.google.com/youtube/answer/11977233)
+keeps the video in YouTube. It does not export a file.
 
 ## Common sources
 
@@ -182,7 +190,33 @@ plus less than one scheduler interval. This is a cleanup target, not an erasure
 or uptime guarantee: an outage, stopped scheduler, filesystem error, backup, or
 host failure can delay removal. See the [usage policy](USAGE_POLICY.md).
 
-## Run locally
+## Install on a computer
+
+Get the installer from [GitHub Releases](https://github.com/Majkey25/youtube_downloader/releases).
+Use only releases you trust. The installers are unsigned.
+
+- **Windows 10 or 11, x64.** Run `Download-Media-Windows-x64.exe`. Setup
+  downloads the FFmpeg 9.1 essentials build from Gyan's GitHub release and
+  checks the archive's SHA-256. It installs for your account.
+- **Ubuntu 24.04, Linux Mint 22 or Debian 13, amd64.** Open
+  `Download-Media-Linux-amd64.deb` in your package installer. The package
+  manager installs FFmpeg. If needed, use
+  `sudo apt install ./Download-Media-Linux-amd64.deb` in its folder.
+
+Open **Download Media** from the applications menu. Keep the terminal open.
+Your browser opens a local address on 127.0.0.1. Paste an authorized URL,
+select **Analyze**, choose an output, then select **Download**. After saving,
+close the terminal or press Ctrl+C in it. Uninstall through the system's app
+manager. The app uses `~/.download-media` for temporary files.
+
+This version runs the same extraction code locally with its own Python and
+Deno. Install a new release to update them. The local app defaults to 60
+operations per hour and a 512 MiB Linux worker limit. The hosted service keeps
+its own limits. No hosted job starts or transfers to the computer automatically.
+Site restrictions and verification requests still apply. The desktop
+workflow builds both installers and tests each installation before upload.
+
+## Run from source
 
 Requirements:
 

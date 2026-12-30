@@ -147,6 +147,23 @@ p {
     grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.link-option {
+    display: grid;
+    gap: 6px;
+    margin: 14px 0 0;
+    font-size: 15px;
+    line-height: 1.45;
+}
+
+.link-option a {
+    font-weight: 700;
+    text-underline-offset: 3px;
+}
+
+.link-option .microcopy {
+    margin: 0;
+}
+
 input[type="url"],
 select,
 .action-button,

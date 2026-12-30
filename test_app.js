@@ -9,6 +9,7 @@ class Element extends EventTarget {
     dataset = {};
     get options() { return this.children; }
     reportValidity() { return true; }
+    removeAttribute(key) { delete this[key]; }
     querySelectorAll() { return this.children; }
     replaceChildren(...children) { this.children = children; }
     append(child) { this.children.push(child); }
@@ -22,11 +23,113 @@ const loadPage = (fetch) => {
         window: new EventTarget(),
         location: { hostname: 'localhost' },
         matchMedia: () => ({ matches: true }),
-        Option: Element, AbortController, FormData, URL, clearInterval, fetch,
+        Option: Element, AbortController, Blob, FormData, URL, clearInterval, fetch,
     });
     elements.mediaUrl.value = 'https://example.test/media';
     return elements;
 };
+
+const direct = 'https://upload.wikimedia.org/example/clip.mp4';
+const type = { 'content-type': 'video/mp4' };
+const paste = (page, url) => {
+    page.mediaUrl.value = url;
+    page.mediaUrl.dispatchEvent(new Event('input'));
+};
+const getOriginal = async (page) => {
+    page.directButton.dispatchEvent(new Event('click'));
+    await setImmediate();
+};
+
+test('YouTube offers only official links alongside Analyze, including after a verification error', async () => {
+    const calls = [];
+    const page = loadPage(async (path) => {
+        calls.push(path);
+        return Response.json({ error: 'YouTube requires verification.' }, { status: 422 });
+    });
+    for (const url of ['https://youtu.be/abcdefghijk?si=test', 'https://www.youtube.com/shorts/abcdefghijk',
+        'https://youtu.be/abcdefghijk/', 'https://youtube.com/watch/?v=abcdefghijk',
+        'https://www.youtube-nocookie.com/embed/abcdefghijk']) {
+        paste(page, url);
+        assert.equal(page.watchVideo.href, 'https://www.youtube.com/watch?v=abcdefghijk');
+        assert.equal(page.youtubeOptions.hidden, false);
+        assert.equal(page.directOption.hidden, true);
+    }
+    assert.deepEqual(calls, []);
+    page.inspectForm.dispatchEvent(new Event('submit', { cancelable: true }));
+    await setImmediate();
+    assert.deepEqual(calls, ['/inspect']);
+    assert.match(page.statusText.textContent, /requires verification/);
+    assert.equal(page.youtubeOptions.hidden, false);
+    for (const url of [
+        'https://youtu.be.example.org/abcdefghijk',
+        'https://www.youtube.com/watch?v=abcdefghijk&v=12345678901',
+        'https://www.youtube.com/embed/videoseries?list=test',
+        'https://www.youtube-nocookie.com/embed/live_stream?channel=test',
+    ]) {
+        paste(page, url);
+        assert.equal(page.youtubeOptions.hidden, true, url);
+    }
+});
+
+test('the original stays in the browser and is released on a URL change', async () => {
+    const calls = [];
+    const page = loadPage(async (path, options) => {
+        calls.push([path, options.credentials, options.referrerPolicy, options.redirect, options.mode, options.cache]);
+        return new Response('test bytes', { headers: type });
+    });
+    const urlWithAccent = direct.replace('clip', 'P%C5%99%C3%ADklad');
+    paste(page, urlWithAccent);
+    assert.equal(page.directOption.hidden, false);
+    assert.deepEqual(calls, []);
+    await getOriginal(page);
+    assert.deepEqual(calls, [[urlWithAccent, 'omit', 'no-referrer', 'error', 'cors', 'no-store']]);
+    assert.equal(page.downloadAnchor.download, 'Příklad.mp4');
+    const url = page.downloadAnchor.href;
+    assert.equal(await (await fetch(url)).text(), 'test bytes');
+    page.downloadAnchor.dispatchEvent(new Event('click'));
+    paste(page, 'https://example.test/other');
+    await assert.rejects(fetch(url));
+    assert.equal(page.readyBlock.hidden, true);
+    assert.equal(calls.length, 1);
+});
+
+test('other hosts, credentials, query strings, network addresses and unsupported types stay out', async () => {
+    const page = loadPage(assert.fail);
+    for (const url of [direct + '?key=abc', direct + '#fragment', direct + '.html',
+        direct.replace('https', 'http'), direct.replace('upload', 'user:pass@upload'),
+        direct.replace('.org', '.org:8443'), direct.replace('.org', '.org.example.com'),
+        'https://127.0.0.1/file.mp4', 'https://www.youtube.com/video.mp4']) {
+        paste(page, url);
+        assert.equal(page.directOption.hidden, true, url);
+    }
+});
+
+test('a canceled request or a bad response never triggers a second request', async () => {
+    let calls = 0;
+    const results = [
+        new Response('not media'), new Response('', { headers: type }),
+        new Response('part', { headers: type, status: 206 }),
+        new Response('video', { headers: { ...type, 'content-length': '226492417' } }),
+        { status: 200, headers: new Headers(type), body: { getReader: () => ({
+            read: async () => ({ value: { byteLength: 226492417 } }),
+        }) } },
+    ];
+    const page = loadPage(async (_, { signal }) => results[calls++] || stall(signal));
+    paste(page, direct);
+    for (let index = 0; index < results.length; index += 1) {
+        await getOriginal(page);
+        assert.equal(page.statusRegion.dataset.tone, 'error');
+        assert.equal(page.downloadAnchor.href, undefined);
+        assert.equal(calls, index + 1);
+    }
+    await getOriginal(page);
+    assert.equal(page.analyzeButton.textContent, 'Cancel');
+    page.analyzeButton.dispatchEvent(new Event('click', { cancelable: true }));
+    await setImmediate();
+    assert.match(page.statusText.textContent, /CANCELED/);
+    assert.equal(page.mediaUrl.disabled, false);
+    assert.equal(calls, results.length + 1);
+});
 
 const startPage = async (fetch) => {
     const elements = loadPage(fetch);

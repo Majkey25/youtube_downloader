@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta
         http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' __API_BASE_URL__; object-src 'none'; base-uri 'none'; form-action 'self'"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' __API_BASE_URL__ https://upload.wikimedia.org https://interactive-examples.mdn.mozilla.net https://cdn.jsdelivr.net https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'"
     >
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f5f2">
@@ -49,6 +49,17 @@
                     Analyze
                 </button>
             </div>
+            <div id="directOption" class="link-option" hidden>
+                <button id="directButton" class="output-button" type="button">Get original file</button>
+                <p class="microcopy">Your browser contacts the source directly. Up to 216 MiB, without conversion.</p>
+            </div>
+            <p id="youtubeOptions" class="link-option" hidden>
+                <span>For offline viewing, open
+                    <a id="watchVideo" target="_blank" rel="noopener noreferrer">YouTube</a>
+                    and choose Download if available with Premium. The video stays in YouTube.</span>
+                <span>For your own uploads, get an MP4 from
+                    <a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a>.</span>
+            </p>
         </form>
 
         <p id="statusRegion" class="status-line" data-tone="idle">
