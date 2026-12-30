@@ -74,6 +74,22 @@
             ></span>
         </p>
 
+        <section id="localHelp" class="local-help" aria-labelledby="localHelpTitle" hidden>
+            <h2 id="localHelpTitle">Download it on your computer</h2>
+            <p>Install the free app for
+                <a href="https://github.com/Majkey25/youtube_downloader/releases/latest/download/Download-Media-Windows-x64.exe">Windows</a>
+                or
+                <a href="https://github.com/Majkey25/youtube_downloader/releases/latest/download/Download-Media-Linux-amd64.deb">Linux (.deb)</a>.
+                Need help? Open the
+                <a href="https://github.com/Majkey25/youtube_downloader/releases/latest/download/Download-Media-navod-cs.pdf">guide in Czech (PDF)</a>.</p>
+            <p>Or use PowerShell or Command Prompt on Windows. Install yt-dlp once:</p>
+            <code>winget install yt-dlp.yt-dlp</code>
+            <p>Open a new window. Run the first command for video or the second for audio. The file is saved in Downloads.</p>
+            <code id="videoCommand"></code>
+            <code id="audioCommand"></code>
+            <p class="microcopy">Click a command to select it, then copy it. YouTube can still refuse some videos.</p>
+        </section>
+
         <section id="inspectionPanel" class="inspection" aria-labelledby="inspectionTitle" hidden>
             <div class="inspection-heading">
                 <p id="inspectionTitle" class="section-label">INSPECTION RESULT</p>

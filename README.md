@@ -79,7 +79,8 @@ direct, single-video YouTube URL. It is not used for playlists, other sites,
 invalid requests, unsupported output modes, or resource-limit failures.
 If YouTube asks the server to sign in or complete a CAPTCHA, inspection or
 download stops with HTTP 422. The service cannot complete the check, even for
-a public video. You can [download your own uploads from YouTube Studio](https://support.google.com/youtube/answer/56100).
+a public video. The hosted page then links to the desktop app and shows `yt-dlp`
+commands for PowerShell and Command Prompt. You can also [download your own uploads from YouTube Studio](https://support.google.com/youtube/answer/56100).
 For eligible videos, [YouTube Premium offline playback](https://support.google.com/youtube/answer/11977233)
 keeps the video in YouTube. It does not export a file.
 
