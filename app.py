@@ -2434,7 +2434,10 @@ def add_response_headers(response: Response) -> Response:
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self'; "
         "img-src 'self' data:; "
-        "connect-src 'self' https://majkey25-ytdl.alwaysdata.net; object-src 'none'; "
+        "connect-src 'self' https://majkey25-ytdl.alwaysdata.net "
+        "https://upload.wikimedia.org https://archive.org https://media.w3.org "
+        "https://interactive-examples.mdn.mozilla.net https://videos.pexels.com "
+        "https://raw.githubusercontent.com; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     )
     response.headers["Strict-Transport-Security"] = "max-age=31536000"

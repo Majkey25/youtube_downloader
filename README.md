@@ -37,9 +37,14 @@ If the form loads but inspection fails, check the API address in [the client con
 | Static HTML/CSS/JavaScript | GitHub Pages | Link input, source display, playlist selection, and output controls |
 | Flask API + FFmpeg | alwaysdata | Metadata inspection, extraction, conversion, temporary file delivery, and cleanup |
 
-GitHub Pages cannot run Python, `yt-dlp`, or FFmpeg. The Pages site therefore
-calls the separately hosted backend over HTTPS; it is not a client-side media
-downloader.
+**Analyze** uses the backend for extraction and conversion. For a direct
+HTTPS audio or video link, **Get original file** can instead read up to
+216 MiB in the browser. The source must allow cross-origin reads and serve
+the matching media type without redirects, credentials or URL parameters.
+This option supports upload.wikimedia.org, archive.org, media.w3.org,
+interactive-examples.mdn.mozilla.net, videos.pexels.com and raw.githubusercontent.com.
+It preserves the original bytes and does not send the link to the backend.
+Select **Download** to save the file before changing the URL or closing the tab.
 
 ## What it does
 
@@ -56,7 +61,7 @@ downloader.
 - Allows video with unknown duration under the byte, storage, and server-time
   limits. When the source omits the duration for audio, the server measures
   the downloaded file locally before converting to MP3. Media with a known
-  duration over 120 minutes is blocked in every mode.
+  duration over 120 minutes is blocked in every backend mode.
 
 The project pins its direct primary engine requirement to
 `yt-dlp[pin]==2026.12.12` on Python 3.11 or newer. Python 3.10 uses the last
@@ -74,6 +79,8 @@ invalid requests, unsupported output modes, or resource-limit failures.
 If YouTube asks the server to sign in or complete a CAPTCHA, inspection or
 download stops with HTTP 422. The service cannot complete the check, even for
 a public video. You can [download your own uploads from YouTube Studio](https://support.google.com/youtube/answer/56100).
+For eligible videos, [YouTube Premium offline playback](https://support.google.com/youtube/answer/11977233)
+keeps the video in YouTube. It does not export a file.
 
 ## Common sources
 
